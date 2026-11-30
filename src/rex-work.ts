@@ -28,14 +28,14 @@ function suggestion(title: string): string {
 }
 
 export function pickRexWork(context: WorkContext, project: string, items: Item[]): Selection | undefined {
-  const { REX_SESSION: session, REX_BLOCK: block } = context.env;
-  if (!session || !block) throw new Error("tdo work must run inside a Rex terminal.");
+  const block = context.env.REX_BLOCK;
+  if (!block) throw new Error("tdo work must run inside a Rex terminal.");
   const rows = items.map((item) => ({ id: String(item.id), title: item.title,
     subtitle: `#${item.id} · ${item.status} · ${item.priority}`, suggestion: suggestion(item.title) }));
   const input = JSON.stringify({ project, items_json: JSON.stringify(rows) });
   let raw: string;
   try {
-    raw = invoke("rex", ["do", "tdo_work_prompt", "-s", session, "-b", block, "--args", "-", "--json", "--timeout", "5m"], context, 310_000, input);
+    raw = invoke("rex", ["do", "tdo_work_prompt", "-b", block, "--args", "-", "--json", "--timeout", "5m"], context, 310_000, input);
   } catch (error) {
     throw new Error(`${(error as Error).message}\nIf the Rex action is missing, see \`tdo work setup\`.`);
   }
@@ -74,7 +74,7 @@ export function launchRexWork(context: WorkContext, selection: Selection, prompt
   invoke("git", ["worktree", "add", "-b", branch, "--", worktree, "HEAD"], context, 120_000);
 
   try {
-    const args = ["window", "new", "-s", context.env.REX_SESSION!, name, "-c", worktree, "--interactive", "--json"];
+    const args = ["window", "new", name, "-c", worktree, "--interactive", "--json"];
     if (launch === "pi") args.push("--keep-open", "--", "pi", "--", prompt);
     const result = JSON.parse(invoke("rex", args, context, 15_000));
     if (typeof result?.window_id !== "string" || !result.window_id) throw new Error("Rex returned no window ID");
