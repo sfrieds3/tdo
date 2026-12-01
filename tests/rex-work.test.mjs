@@ -16,7 +16,7 @@ function fixture(t) {
   const db = path.join(dir, "backlog.db");
   fs.mkdirSync(root);
   const env = { PATH: `${dir}${path.delimiter}${process.env.PATH}`, HOME: dir, GIT_CONFIG_NOSYSTEM: "1",
-    TDO_CONFIG: path.join(dir, "config.json"), TDO_DB: db, REX_LOG: log, REX_SESSION: "session:caller", REX_BLOCK: "block:caller" };
+    TDO_CONFIG: path.join(dir, "config.json"), TDO_DB: db, REX_LOG: log, REX_BLOCK: "block:caller" };
   const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   const tdo = (...args) => spawnSync(process.execPath, [bin, ...args], { cwd: root, env, encoding: "utf8" });
   const json = (...args) => {
@@ -62,7 +62,7 @@ test("Rex work lists only current active items and cancellation has no launch si
   assert.equal(result.stderr, "");
   const [prompt] = f.calls();
   assert.equal(f.calls().length, 1);
-  assert.deepEqual(prompt.args.slice(0, 9), ["do", "tdo_work_prompt", "-s", "session:caller", "-b", "block:caller", "--args", "-", "--json"]);
+  assert.deepEqual(prompt.args.slice(0, 7), ["do", "tdo_work_prompt", "-b", "block:caller", "--args", "-", "--json"]);
   assert.equal(prompt.input.project, "github.com/example/current");
   assert.deepEqual(JSON.parse(prompt.input.items_json), [{ id: "1", title: "Fix parser #42", subtitle: "#1 · open · normal", suggestion: "fix-parser" }]);
   assert.equal(f.json("show", "1").status, "open");
@@ -80,7 +80,7 @@ test("Rex work uses the caller's HEAD and puts the new worktree under the main c
   assert.deepEqual(f.json("work", "-C", caller), { worktree, windowId: "window:new", id: 1, branch: "topic/picked-branch", launch: "shell" });
   assert.equal(f.git(worktree, "branch", "--show-current"), "topic/picked-branch");
   assert.equal(f.git(worktree, "rev-parse", "HEAD"), f.git(caller, "rev-parse", "HEAD"));
-  assert.deepEqual(f.calls()[1].args, ["window", "new", "-s", "session:caller", "picked-dir", "-c", worktree, "--interactive", "--json"]);
+  assert.deepEqual(f.calls()[1].args, ["window", "new", "picked-dir", "-c", worktree, "--interactive", "--json"]);
   assert.equal(f.json("show", "1").status, "doing");
 });
 
@@ -91,9 +91,9 @@ test("Rex work passes the item details to Pi as one argument in an interactive s
   f.answer({ launch: "pi" });
   f.json("work");
   const args = f.calls()[1].args;
-  const [prompt] = args.slice(13);
-  assert.deepEqual(args.slice(9, 13), ["--keep-open", "--", "pi", "--"]);
-  assert.equal(args.length, 14);
+  const [prompt] = args.slice(11);
+  assert.deepEqual(args.slice(7, 11), ["--keep-open", "--", "pi", "--"]);
+  assert.equal(args.length, 12);
   assert.ok(prompt.startsWith("Work on this tdo item in the current worktree."));
   assert.ok(prompt.includes("#1 Fix quoting"));
   assert.ok(prompt.includes(body));

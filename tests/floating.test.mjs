@@ -23,8 +23,8 @@ function fixture(t, config = { floating: true }) {
 test("floating backend prefers tmux and requires complete Rex context", () => {
   assert.equal(floatingBackend({}), undefined);
   assert.equal(floatingBackend({ REX_SESSION: "s" }), undefined);
-  assert.equal(floatingBackend({ REX_SESSION: "s", REX_BLOCK: "b" }), "rex");
-  assert.equal(floatingBackend({ TMUX: "socket", REX_SESSION: "s", REX_BLOCK: "b" }), "tmux");
+  assert.equal(floatingBackend({ REX_BLOCK: "b" }), "rex");
+  assert.equal(floatingBackend({ TMUX: "socket", REX_BLOCK: "b" }), "tmux");
 });
 
 test("config gates floating browsers; inline overrides, JSON, and explicit commands stay unchanged", (t) => {
@@ -53,7 +53,6 @@ test("config gates floating browsers; inline overrides, JSON, and explicit comma
 
 test("float child preserves database, project, cwd and filters without recursion or local database access", (t) => {
   const { io, env, calls, dir } = fixture(t);
-  env.REX_SESSION = "session:caller";
   env.REX_BLOCK = "block:caller";
   for (const db of ["backlog with 'quotes.db", "ssh://user@host/absolute/backlog%20file.db"]) {
     run(["browse", "--db", db, "--project", "custom/project", "-C", "sub dir", "-a", "-s", "all"], io);
@@ -101,12 +100,12 @@ test("tmux uses popup argv (not a shell string), targeted pane, and forwarded br
 test("Rex targets caller's window and creates a self-closing floating terminal using JSON stdin", (t) => {
   const { dir, env } = fixture(t);
   const logged = fakeLauncher(dir, "rex", `console.log(JSON.stringify(args[0] === 'block' ? { block: { window_id: 'window:caller' } } : { layer_id: 'layer:new' }));`);
-  Object.assign(env, { REX_SESSION: "session:caller", REX_BLOCK: "block:caller", TDO_CONFIG: "config.json" });
+  Object.assign(env, { REX_BLOCK: "block:caller", TDO_CONFIG: "config.json" });
   const command = [process.execPath, "a 'quoted' script", "browse", "--no-float"];
   assert.equal(launchFloatingBrowser({ backend: "rex", command, cwd: dir, env }), 0);
   const [inspect, create] = logged();
-  assert.deepEqual(inspect.args, ["block", "inspect", "-s", "session:caller", "block:caller", "--json"]);
-  assert.deepEqual(create.args, ["api", "call", "-s", "session:caller", "session.new_layer", "-"]);
+  assert.deepEqual(inspect.args, ["block", "inspect", "block:caller", "--json"]);
+  assert.deepEqual(create.args, ["api", "call", "session.new_layer", "-"]);
   assert.equal(create.input.window_id, "window:caller");
   assert.deepEqual(create.input.bounds, [0.1, 0.1, 0.8, 0.8]);
   assert.equal(create.input.focus, true);
@@ -122,7 +121,7 @@ test("Rex targets caller's window and creates a self-closing floating terminal u
 
 test("launcher failures are surfaced without retry or inline fallback", (t) => {
   const { dir, env } = fixture(t);
-  const request = { backend: "rex", command: ["tdo", "browse"], cwd: dir, env: { ...env, REX_SESSION: "s", REX_BLOCK: "b" } };
+  const request = { backend: "rex", command: ["tdo", "browse"], cwd: dir, env: { ...env, REX_BLOCK: "b" } };
   assert.throws(() => launchFloatingBrowser(request), /Rex floating browser:.*ENOENT/);
   const logged = fakeLauncher(dir, "rex", "console.error('unsupported method'); process.exit(1);");
   assert.throws(() => launchFloatingBrowser(request), /unsupported method/);
@@ -149,7 +148,7 @@ else {
 }`);
   const fzfCalls = fakeLauncher(dir, "fzf");
   const script = new URL("../src/cli.ts", import.meta.url).pathname;
-  const result = spawnSync(process.execPath, [script, "browse"], { cwd: dir, env: { ...env, REX_SESSION: "s", REX_BLOCK: "b" }, encoding: "utf8" });
+  const result = spawnSync(process.execPath, [script, "browse"], { cwd: dir, env: { ...env, REX_BLOCK: "b" }, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(logged().length, 2);
   const browser = fzfCalls().find((call) => !call.args.includes("--version"));
