@@ -99,13 +99,14 @@ test("tmux uses popup argv (not a shell string), targeted pane, and forwarded br
 
 test("Rex targets caller's window and creates a self-closing floating terminal using JSON stdin", (t) => {
   const { dir, env } = fixture(t);
-  const logged = fakeLauncher(dir, "rex", `console.log(JSON.stringify(args[0] === 'block' ? { block: { window_id: 'window:caller' } } : { layer_id: 'layer:new' }));`);
+  const logged = fakeLauncher(dir, "rex", `console.log(JSON.stringify(args[0] === 'block' ? { session_id: 'session:caller', block: { window_id: 'window:caller' } } : { layer_id: 'layer:new' }));`);
   Object.assign(env, { REX_BLOCK: "block:caller", TDO_CONFIG: "config.json" });
   const command = [process.execPath, "a 'quoted' script", "browse", "--no-float"];
   assert.equal(launchFloatingBrowser({ backend: "rex", command, cwd: dir, env }), 0);
   const [inspect, create] = logged();
   assert.deepEqual(inspect.args, ["block", "inspect", "block:caller", "--json"]);
   assert.deepEqual(create.args, ["api", "call", "session.new_layer", "-"]);
+  assert.equal(create.input.session_id, "session:caller", "api call does not infer the session from REX_BLOCK");
   assert.equal(create.input.window_id, "window:caller");
   assert.deepEqual(create.input.bounds, [0.1, 0.1, 0.8, 0.8]);
   assert.equal(create.input.focus, true);
@@ -131,6 +132,8 @@ test("launcher failures are surfaced without retry or inline fallback", (t) => {
   fakeLauncher(dir, "rex", "console.log('{}');");
   assert.throws(() => launchFloatingBrowser(request), /caller's window/);
   fakeLauncher(dir, "rex", "console.log(JSON.stringify({ block: { window_id: 'w' } }));");
+  assert.throws(() => launchFloatingBrowser(request), /caller's window/, "missing session id is caught before new_layer");
+  fakeLauncher(dir, "rex", "console.log(JSON.stringify({ session_id: 's', block: { window_id: 'w' } }));");
   assert.throws(() => launchFloatingBrowser(request), /no layer id/);
   fakeLauncher(dir, "tmux", "process.exit(1);");
   assert.throws(() => launchFloatingBrowser({ ...request, backend: "tmux" }), /tmux floating browser failed/);
@@ -139,7 +142,7 @@ test("launcher failures are surfaced without retry or inline fallback", (t) => {
 test("real CLI dispatches into fake Rex and child browser cannot create another float", (t) => {
   const { dir, env } = fixture(t);
   const logged = fakeLauncher(dir, "rex", `
-if (args[0] === 'block') console.log(JSON.stringify({ block: { window_id: 'w' } }));
+if (args[0] === 'block') console.log(JSON.stringify({ session_id: 's', block: { window_id: 'w' } }));
 else {
   const child = input.layout.block.options;
   const result = require('node:child_process').spawnSync(child.command[0], child.command.slice(1), { cwd: child.cwd, env: { ...process.env }, encoding: 'utf8' });
