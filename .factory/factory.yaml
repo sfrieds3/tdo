@@ -1,0 +1,61 @@
+# pi-factory definition for tdo. See https://github.com/sfrieds3/pi-factory
+# /factory check validates this file; /factory trust approves changes to it.
+version: 1
+defaultPipeline: pr
+
+setup:
+  - pnpm install --frozen-lockfile
+
+spec:
+  require: [goal, acceptance]
+  # Titles become the commit and PR title, and release-please versions from them.
+  titlePattern: "^(feat|fix|perf|refactor|docs|test|chore|ci)(\\([a-z0-9-]+\\))?!?: .+"
+
+limits:
+  maxConcurrent: 1
+  maxSteps: 10
+  maxCostUsdPerJob: 10
+
+pipelines:
+  pr:
+    description: Claude builds, CI-equivalent checks, Claude reviews, then a draft PR.
+    steps:
+      build:
+        type: agent
+        worker: builder
+        prompt: prompts/build.md
+        requireChanges: true
+        maxRuns: 1
+        on: { fail: fix, error: fix }
+
+      check:
+        type: command
+        run:
+          - pnpm typecheck
+          - pnpm test
+          - "{{spec.verify}}"
+        timeoutMinutes: 15
+        maxRuns: 3
+        on: { fail: fix }
+
+      review:
+        type: agent
+        worker: reviewer
+        prompt: prompts/review.md
+        outcome: verdict
+        commit: false
+        maxRuns: 2
+        on: { fail: fix, error: failed }
+
+      pr:
+        type: pr
+        draft: true
+        title: "{{spec.title}}"
+        on: { pass: done }
+
+      fix:
+        type: agent
+        worker: builder
+        prompt: prompts/fix.md
+        maxRuns: 2
+        on: { pass: check, fail: failed, error: failed }

@@ -1,0 +1,12 @@
+description: Read-only Claude reviewer.
+model: claude-code/claude-opus-5-5
+requireModel: claude-code/*
+thinking: high
+tools: [read, grep, find, ls]
+timeoutMinutes: 20
+maxCostUsd: 3
+inherit:
+  contextFiles: true
+  extensions: true    # needed for the claude-code provider
+  skills: false
+  mcp: false
