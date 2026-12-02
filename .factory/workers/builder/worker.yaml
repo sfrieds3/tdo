@@ -1,0 +1,12 @@
+description: Implements tdo changes with Claude.
+model: claude-code/claude-sonnet-5-5
+# Fail the step instead of silently running on another model if the provider is missing.
+requireModel: claude-code/*
+thinking: medium
+timeoutMinutes: 30
+maxCostUsd: 6
+inherit:
+  contextFiles: true
+  extensions: true    # the claude-code provider is an extension
+  skills: false
+  mcp: false
