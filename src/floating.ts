@@ -54,12 +54,13 @@ export function launchFloatingBrowser(request: FloatingRequest): number {
     if (result.status !== 0) throw new Error("tmux floating browser failed; use `tdo --no-float` for the inline browser.");
     return 0;
   }
-  // Rex resolves the session from REX_BLOCK in the environment.
-  const inspected = rexCall(["block", "inspect", request.env.REX_BLOCK!, "--json"], request) as { block?: { window_id?: string } };
+  // `block inspect` resolves REX_BLOCK, but `api call` does not infer a session: pass its id explicitly.
+  const inspected = rexCall(["block", "inspect", request.env.REX_BLOCK!, "--json"], request) as { session_id?: string; block?: { window_id?: string } };
+  const session = inspected?.session_id;
   const window = inspected?.block?.window_id;
-  if (!window) throw new Error("Rex floating browser: could not find the caller's window; use `tdo --no-float`.");
+  if (!session || !window) throw new Error("Rex floating browser: could not find the caller's window; use `tdo --no-float`.");
   const created = rexCall(["api", "call", "session.new_layer", "-"], request, {
-    window_id: window, bounds: [0.1, 0.1, 0.8, 0.8], focus: true,
+    session_id: session, window_id: window, bounds: [0.1, 0.1, 0.8, 0.8], focus: true,
     layout: { block: { flavor: "com.superlogical.terminal.shell", label: "tdo", options: {
       shell: "none", cwd: request.cwd, command, exit: { on_completion: true, quick_exit_threshold_ms: 250 },
     } } },
