@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.11.1](https://github.com/sfrieds3/tdo/compare/v0.11.0...v0.11.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* pass session_id to Rex session.new_layer for the floating browser ([#73](https://github.com/sfrieds3/tdo/issues/73)) ([b4b27fc](https://github.com/sfrieds3/tdo/commit/b4b27fc59ffeb7a923d70de5886401094a5742b0))
+* target Rex through REX_BLOCK now that REX_SESSION is gone ([#71](https://github.com/sfrieds3/tdo/issues/71)) ([6e532ec](https://github.com/sfrieds3/tdo/commit/6e532ec5ad91dea163154d3fe358e484df53a3b1))
+
 ## [0.11.0](https://github.com/sfrieds3/tdo/compare/v0.10.0...v0.11.0) (2026-11-21)
 
 
