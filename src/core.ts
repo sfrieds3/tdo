@@ -1071,6 +1071,87 @@ export function detachLink(db: DatabaseSync, key: ItemKey, provider: string): Li
   });
 }
 
+/** The item (in any project) already linked to an issue, if one is. */
+export function findIssueItem(db: DatabaseSync, provider: string, destination: string, externalId: string): { project: string; id: number } | undefined {
+  const row = db.prepare("SELECT p.key AS project, l.item_id AS id FROM links l JOIN projects p ON p.id = l.project_id WHERE l.provider = ? AND l.external_id = ? AND lower(l.destination) = lower(?) ORDER BY l.item_id")
+    .get(provider, externalId, destination) as { project: string; id: number } | undefined;
+  return row ? { project: row.project, id: Number(row.id) } : undefined;
+}
+
+/** Issue numbers already linked (in any project) for a destination, for import de-duplication. */
+export function listLinkedIssueIds(db: DatabaseSync, provider: string, destination: string): string[] {
+  return (db.prepare("SELECT DISTINCT external_id AS id FROM links WHERE provider = ? AND external_id IS NOT NULL AND lower(destination) = lower(?) ORDER BY external_id")
+    .all(provider, destination) as { id: string }[]).map((row) => row.id);
+}
+
+export type ImportIssueInput = {
+  project: string;
+  provider: string;
+  destination: string;
+  externalId: string;
+  url: string;
+  title: string;
+  body?: string | null;
+  tags?: string[];
+  /** Labels recorded as tdo-applied, so a later tag edit can remove the ones imported as tags. */
+  labels?: string[];
+};
+
+/** Creates a local item for an issue that has no link yet; the link answers to gh#N from the start. */
+export function importIssue(db: DatabaseSync, input: ImportIssueInput): Item {
+  const project = projectFromKey(input.project);
+  const title = cleanTitle(input.title);
+  return transaction(db, () => {
+    const existing = findIssueItem(db, input.provider, input.destination, input.externalId);
+    if (existing) throw new Error(`${input.destination}#${input.externalId} is already linked to ${existing.project}#${existing.id}.`);
+    const projectId = ensureProject(db, project);
+    const id = Number((db.prepare("UPDATE projects SET next_item_id = next_item_id + 1 WHERE id = ? RETURNING next_item_id - 1 AS id").get(projectId) as { id: number }).id);
+    const timestamp = now();
+    db.prepare(`INSERT INTO items (project_id, id, title, body, priority, file_ref, source, session_id, host, created_at, updated_at, created_by_human)
+      VALUES (?, ?, ?, ?, ?, NULL, ?, NULL, NULL, ?, ?, 0)`).run(projectId, id, title, cleanOptional(input.body), PRIORITIES.indexOf("normal"), input.provider, timestamp, timestamp);
+    const insertTag = db.prepare("INSERT OR IGNORE INTO tags (project_id, item_id, tag) VALUES (?, ?, ?)");
+    for (const tag of normalizeTags(input.tags)) insertTag.run(projectId, id, tag);
+    db.prepare("INSERT INTO links (project_id, item_id, provider, destination, state, external_id, url, created_at, synced_at, labels) VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)")
+      .run(projectId, id, input.provider, input.destination, input.externalId, input.url, timestamp, timestamp, input.labels ? JSON.stringify(normalizeTags(input.labels)) : null);
+    return requireItem(db, { projectId, id });
+  });
+}
+
+export type InboundPatch = {
+  /** The issue's state, recorded on the link. */
+  state?: "open" | "closed";
+  title?: string;
+  body?: string | null;
+  /** Marks the item done with this note, for an issue that was closed on the tracker. */
+  done?: string;
+};
+
+/**
+ * Applies tracker state and content locally. Deliberately queues nothing back: an inbound change
+ * must not echo out as a new outbound operation.
+ */
+export function applyInbound(db: DatabaseSync, key: ItemKey, provider: string, patch: InboundPatch): Item {
+  return transaction(db, () => {
+    requireItem(db, key);
+    const timestamp = now();
+    const sets: string[] = [];
+    const values: (string | number | null)[] = [];
+    if (patch.title !== undefined) { sets.push("title = ?"); values.push(cleanTitle(patch.title)); }
+    if (patch.body !== undefined) { sets.push("body = ?"); values.push(cleanOptional(patch.body)); }
+    if (patch.done !== undefined) { sets.push("status = 'done'", "closed_at = ?"); values.push(timestamp); }
+    if (sets.length) {
+      db.prepare(`UPDATE items SET ${sets.join(", ")}, updated_at = ? WHERE project_id = ? AND id = ?`).run(...values, timestamp, key.projectId, key.id);
+      if (patch.done !== undefined) insertNote(db, key, "done", patch.done, timestamp);
+    }
+    if (patch.state !== undefined) {
+      const changed = db.prepare("UPDATE links SET state = ?, synced_at = ? WHERE project_id = ? AND item_id = ? AND provider = ?")
+        .run(patch.state, timestamp, key.projectId, key.id, provider).changes;
+      if (!changed) throw new Error(`No ${provider} link for #${key.id}.`);
+    }
+    return requireItem(db, key);
+  });
+}
+
 export function countLinks(db: DatabaseSync, project: string): Partial<Record<LinkState, number[]>> {
   const rows = db.prepare("SELECT l.state AS state, l.item_id AS id FROM links l JOIN projects p ON p.id = l.project_id WHERE p.key = ? ORDER BY l.item_id").all(project) as { state: LinkState; id: number }[];
   const result: Partial<Record<LinkState, number[]>> = {};

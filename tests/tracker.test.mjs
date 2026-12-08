@@ -45,6 +45,22 @@ if (args[0] === 'issue' && args[1] === 'create') {
   console.log('https://github.com/example/widgets/issues/' + (100 + n));
   process.exit(0);
 }
+if (args[0] === 'issue' && args[1] === 'list') {
+  if (mode === 'fail') { console.error('HTTP 502: offline'); process.exit(1); }
+  const issues = JSON.parse(process.env.GH_ISSUES ?? '[]');
+  const state = args[args.indexOf('--state') + 1] ?? 'open';
+  const limit = Number(args[args.indexOf('--limit') + 1] ?? 30);
+  const wanted = state === 'all' ? issues : issues.filter((issue) => issue.state.toLowerCase() === state);
+  console.log(JSON.stringify(wanted.slice(0, limit)));
+  process.exit(0);
+}
+if (args[0] === 'issue' && args[1] === 'view') {
+  if (mode === 'fail') { console.error('HTTP 502: offline'); process.exit(1); }
+  const issue = JSON.parse(process.env.GH_ISSUES ?? '[]').find((candidate) => candidate.number === Number(args[2]));
+  if (!issue) { console.error('GraphQL: Could not resolve to an issue'); process.exit(1); }
+  console.log(JSON.stringify(issue));
+  process.exit(0);
+}
 if (args[0] === 'issue') { if (process.env.GH_OP_ERROR) { console.error(process.env.GH_OP_ERROR); process.exit(1); } if (mode === 'op-hang') { setInterval(() => {}, 1000); return; } if (mode === 'fail') { console.error('HTTP 502: offline'); process.exit(1); } if (mode === 'noauth') { console.error('HTTP 401: unauthorized'); process.exit(1); } process.exit(0); }
 console.error('unexpected gh call'); process.exit(3);
 `, { mode: 0o755 });
@@ -522,6 +538,89 @@ test("permanent operation failure requires sync --retry and closeOnDone false on
   assert.equal(h.cli("sync", "--retry", "--json").code, 0);
   assert.equal(h.calls().at(-1).args[1], "comment");
   assert.equal(h.calls().some((call) => call.args[1] === "close"), false);
+});
+
+const remoteIssue = (number, overrides = {}) => ({ number, title: `issue ${number}`, body: `body ${number}`, state: "OPEN", labels: [], url: `https://github.com/example/widgets/issues/${number}`, ...overrides });
+
+test("sync --pull imports open issues, links them to gh#N, and maps labels to tags", (t) => {
+  const h = harness(t, { tracker: { provider: "github", labels: ["tdo"] } });
+  h.cli("tracker", "approve", "--yes");
+  h.env.GH_ISSUES = JSON.stringify([
+    remoteIssue(42, { title: "crash on empty file", body: "steps to reproduce", labels: [{ name: "bug" }, { name: "tdo" }, { name: "issue" }] }),
+    remoteIssue(43, { title: "docs typo", body: "" }),
+    remoteIssue(44, { title: "already closed", state: "CLOSED" }),
+  ]);
+  const pulled = h.cli("sync", "--pull", "--json");
+  assert.equal(pulled.code, 0);
+  assert.equal(pulled.json().imported, 2, "only open issues are imported");
+  const items = h.cli("ls", "-s", "all", "--json").json();
+  assert.deepEqual(items.map((item) => [item.id, item.title, item.body, item.tags, item.links[0].externalId, item.links[0].state]), [
+    [1, "crash on empty file", "steps to reproduce", ["bug"], "42", "open"],
+    [2, "docs typo", null, [], "43", "open"],
+  ], "configured labels and the filing tag are not imported as tags");
+  assert.match(h.cli("show", "gh#42").out, /crash on empty file/, "imported items answer to their issue number");
+  assert.equal(h.cli("sync", "--pull", "--json").json().imported, 0, "a second pull imports nothing");
+  assert.equal(h.cli("ls", "-s", "all", "--json").json().length, 2, "no duplicates");
+});
+
+test("sync --pull closes the local item when the issue is closed and pulls title/body edits", (t) => {
+  const h = harness(t);
+  h.cli("tracker", "approve", "--yes");
+  h.cli("add", "local title", "-b", "local body", "-f", "src/a.ts:5");
+  assert.equal(h.cli("push", "1").code, 0);
+  assert.equal(h.cli("show", "1", "--json").json().links[0].externalId, "101");
+  h.env.GH_ISSUES = JSON.stringify([remoteIssue(101, { title: "renamed on GitHub", body: "new body\n\n`src/a.ts:5`", state: "CLOSED" })]);
+  const before = h.calls().length;
+  const pulled = h.cli("sync", "--pull", "--json");
+  assert.equal(pulled.code, 0);
+  assert.deepEqual([pulled.json().closed, pulled.json().updated], [1, 1]);
+  const item = h.cli("show", "1", "--json").json();
+  assert.equal(item.status, "done");
+  assert.equal(item.title, "renamed on GitHub");
+  assert.equal(item.body, "new body", "the file reference is split back out of the issue body");
+  assert.equal(item.fileRef, "src/a.ts:5");
+  assert.equal(item.links[0].state, "closed");
+  assert.equal(item.links[0].queued, 0, "pulling queues nothing back");
+  assert.match(item.notes.at(-1).body, /closed on GitHub/);
+  assert.deepEqual(h.calls().slice(before).map((call) => call.args.slice(0, 2)), [["issue", "view"], ["issue", "list"]], "pull only reads");
+});
+
+test("sync --pull leaves links with queued local work alone", (t) => {
+  const h = harness(t);
+  h.cli("tracker", "approve", "--yes");
+  h.cli("add", "local wins");
+  h.cli("push", "1");
+  h.cli("edit", "1", "--title", "edited offline", "--no-sync");
+  h.env.GH_ISSUES = JSON.stringify([remoteIssue(101, { title: "github title", body: "", state: "CLOSED" })]);
+  const pulled = h.cli("sync", "--pull", "--json").json();
+  assert.equal(pulled.skipped, 1);
+  const item = h.cli("show", "1", "--json").json();
+  assert.deepEqual([item.title, item.status, item.links[0].state], ["edited offline", "open", "open"], "local intent is delivered first");
+});
+
+test("sync --pull --no-labels imports the issue without its labels", (t) => {
+  const h = harness(t);
+  h.cli("tracker", "approve", "--yes");
+  h.env.GH_ISSUES = JSON.stringify([remoteIssue(8, { title: "labelled", labels: [{ name: "bug" }] })]);
+  assert.equal(h.cli("sync", "--pull", "--no-labels", "--json").json().imported, 1);
+  assert.deepEqual(h.cli("show", "1", "--json").json().tags, []);
+});
+
+test("sync --pull --dry-run writes nothing", (t) => {
+  const h = harness(t);
+  h.cli("tracker", "approve", "--yes");
+  h.env.GH_ISSUES = JSON.stringify([remoteIssue(7, { title: "new" })]);
+  const out = h.cli("sync", "--pull", "--dry-run", "--json").json();
+  assert.deepEqual([out.dryRun, out.imported], [true, 1]);
+  assert.deepEqual(h.cli("ls", "-s", "all", "--json").json(), []);
+});
+
+test("sync --pull requires approval and cannot combine with outbound-only flags", (t) => {
+  const h = harness(t);
+  assert.match(h.cli("sync", "--pull").error.message, /not approved/);
+  h.cli("tracker", "approve", "--yes");
+  assert.match(h.cli("sync", "--pull", "--retry").error.message, /--retry/);
+  assert.match(h.cli("sync", "--pull", "--no-sync").error.message, /--no-sync/);
 });
 
 test("GitHub lifecycle methods use argv/stdin safely and classify recoverable versus attention errors", async (t) => {

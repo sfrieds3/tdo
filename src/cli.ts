@@ -16,6 +16,7 @@ import { autoIntent, isHumanCommand } from "./trackers/auto.ts";
 import { summarizeLinks, formatSyncSummary } from "./trackers/status.ts";
 import { drainItems } from "./trackers/drain.ts";
 import { pushItem, syncProject, trackerFor, type PushResult } from "./trackers/sync.ts";
+import { formatPull, pullProject } from "./trackers/pull.ts";
 import {
   PRIORITIES,
   STATUS_FILTERS,
@@ -73,6 +74,9 @@ usage:
   tdo push [id...] [--attach URL | --force | --detach]
                             file items as GitHub issues (see tdo tracker)
   tdo sync [--retry]        drain saved tracker operations for this project
+  tdo sync --pull [-n N] [--no-labels] [--dry-run]
+                            import open issues and pull closed/title/body changes
+                            from GitHub into this project (see tdo tracker)
   tdo tracker [status|approve|revoke] [--yes]
                             issue tracker config from .tdo/config.json and your approval
   tdo pick [-a] [-s STATUS] print the refs of items picked with fzf
@@ -128,6 +132,8 @@ const OPTIONS = {
   json: { type: "boolean" },
   "no-float": { type: "boolean" },
   "no-sync": { type: "boolean" },
+  pull: { type: "boolean" },
+  "no-labels": { type: "boolean" },
   retry: { type: "boolean" },
   all: { type: "boolean", short: "a" },
   claude: { type: "boolean" },
@@ -698,11 +704,19 @@ export function run(argv: string[], io: Io): number {
         return 0;
       }
       case "sync": {
-        if (args.length || all) throw new UsageError("usage: tdo sync [--retry] (current project only)");
+        if (args.length || all) throw new UsageError("usage: tdo sync [--retry] [--pull] (current project only)");
         const resolution = resolved();
         if (resolution.kind !== "ok") throw new Error(resolution.kind === "invalid" ? resolution.error : "no tracker configured");
         if (!isApproved(resolution.tracker)) throw new Error("tracker is not approved; run tdo tracker approve");
         if (values["no-sync"]) throw new UsageError("sync cannot be combined with --no-sync");
+        if (values.pull) {
+          if (values.retry) throw new UsageError("--retry applies to outbound delivery; run it without --pull.");
+          const limit = values.limit === undefined ? 200 : Number(values.limit);
+          if (!Number.isSafeInteger(limit) || limit <= 0) throw new UsageError("--limit must be a positive whole number.");
+          const result = pullProject(db, project().key, resolution.tracker, { env: io.env, limit, labels: !values["no-labels"], dryRun: !!values["dry-run"] });
+          emit(result, formatPull(result));
+          return result.errors ? 1 : 0;
+        }
         const results = syncProject(db, project().key, resolution.tracker, { warn, env: io.env, retry: values.retry });
         emit(results, results.length ? results.map((row) => `#${row.id}: ${row.error ?? ("sent" in row ? `${row.sent} operations sent` : row.state)}`).join("\n") : "nothing queued.");
         return results.some((row) => row.error) ? 1 : 0;

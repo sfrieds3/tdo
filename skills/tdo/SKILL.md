@@ -43,6 +43,7 @@ tdo note <id> "<progress or finding>"   # add a note without changing status
 tdo tracker status --json          # approval, destination, links and queued operation counts
 tdo sync --json                    # deliver queued work for this project only
 tdo sync --retry --json            # reset attention failures only after fixing the cause
+tdo sync --pull --json             # import open issues and pull closed/edited ones (read-only on GitHub)
 ```
 
 Set `--source` to the agent you are: `claude`, `codex`, `pi`, or similar. Items record their source, host, and timestamps automatically.
@@ -76,6 +77,8 @@ A project can file items as GitHub issues (`tdo push`) once the user has approve
 - A link in state `unknown` or `error` needs the user's judgment; report it, don't retry.
 
 Linked items sync one-way to GitHub: title/body/file edits update the issue, notes post comments, and done/drop/reopen change issue state when `closeOnDone` is enabled. Local mutations commit first and still succeed when sync fails. Use `--no-sync` on ordinary mutations to save intent without network delivery. `↗…` means queued work; `↗!` means attention/unknown/error. Delivery pauses while tracker approval is missing or changed; existing links keep their original repository. Comments may be duplicated after a lost response; updates and status operations are idempotent. Notes preceding issue creation are not back-posted.
+
+`tdo sync --pull` is the explicit inbound direction: it reads issues back (closing local items whose issue was closed on GitHub, importing unlinked open issues, and pulling title/body edits when nothing local is queued) and never changes GitHub. It creates local items, so run it only when the user asks to import or pull; `--dry-run` previews it.
 
 `sync` only delivers already-authorized links (and pending authorized creates); it does not authorize filing a new item. This is protection against cooperative agents making mistakes, not a security barrier against processes impersonating a human.
 
