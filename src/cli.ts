@@ -242,7 +242,8 @@ function editorEdit(env: NodeJS.ProcessEnv): Interactive["edit"] | undefined {
 
 /** Whether to color output: FORCE_COLOR wins, then NO_COLOR, then whether stdout is a terminal. */
 export function useColor(env: NodeJS.ProcessEnv, isTTY: boolean | undefined): boolean {
-  if (env.FORCE_COLOR !== undefined && env.FORCE_COLOR !== "0") return true;
+  const forceColor = env.FORCE_COLOR;
+  if (forceColor !== undefined) return forceColor !== "0" && forceColor !== "false";
   if (env.NO_COLOR !== undefined && env.NO_COLOR !== "") return false;
   return !!isTTY;
 }

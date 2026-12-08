@@ -225,7 +225,11 @@ test("colors are opt-in and follow NO_COLOR / FORCE_COLOR", async () => {
   assert.equal(useColor({}, true), true);
   assert.equal(useColor({}, false), false);
   assert.equal(useColor({ NO_COLOR: "1" }, true), false);
+  assert.equal(useColor({ NO_COLOR: "" }, true), true);
   assert.equal(useColor({ FORCE_COLOR: "1" }, false), true);
+  assert.equal(useColor({ FORCE_COLOR: "", NO_COLOR: "1" }, false), true);
+  assert.equal(useColor({ FORCE_COLOR: "0" }, true), false);
+  assert.equal(useColor({ FORCE_COLOR: "false" }, true), false);
   const tdo = harness({ color: true });
   tdo("add", "loud !urgent");
   assert.match(tdo("ls").out, /\x1b\[1m#1\x1b\[22m {2}\x1b\[31m\x1b\[1murgent|\x1b\[1m\x1b\[31murgent/);

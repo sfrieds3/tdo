@@ -275,7 +275,7 @@ gadgets  github.com/example/gadgets · 1 item
   #1  normal  bump deps
 ```
 
-It shows 5 items per project; `-n N` changes that for one run (`-n 0` shows everything), and `perProject` in the [config file](#configuration) changes the default. Output is colored on a terminal; `NO_COLOR` turns that off and `FORCE_COLOR` forces it on (e.g. for `less -R`).
+It shows 5 items per project; `-n N` changes that for one run (`-n 0` shows everything), and `perProject` in the [config file](#configuration) changes the default. Output is colored on a terminal by default; see [Configuration](#configuration) for color overrides (e.g. `FORCE_COLOR=1` for `less -R`).
 
 ```console
 $ tdo show 4
@@ -445,6 +445,8 @@ Everything works without a config file. To change defaults, create `$XDG_CONFIG_
 Repository config is separate: `.tdo/config.json` accepts `project` and `tracker`, not user settings such as `db`. A malformed repository file or invalid `project` fails project resolution; an invalid tracker block is reported by tracker commands without blocking ordinary backlog commands.
 
 Environment variables: `TDO_DB`, `TDO_CONFIG`, `TDO_PROJECT` (force a project key), `TDO_SOURCE` (default `--source`), `TDO_FZF_OPTS` (extra fzf flags), `NO_COLOR` / `FORCE_COLOR`.
+
+`FORCE_COLOR=0` and `FORCE_COLOR=false` disable color even on a terminal. Any other set value, including `FORCE_COLOR=""`, enables color even when stdout is not a terminal and overrides `NO_COLOR`. If `FORCE_COLOR` is unset, a non-empty `NO_COLOR` disables color; otherwise color is enabled only when stdout is a terminal.
 
 ## Release automation
 
