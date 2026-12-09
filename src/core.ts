@@ -57,6 +57,12 @@ export class NotFoundError extends Error {}
 /** A note on an item: a status-change note (`done -m`) or a plain one (`tdo note`). Append-only. */
 export type Note = { seq: number; status: Status | null; body: string; createdAt: string };
 
+export const EVENT_KINDS = ["created", "status", "priority", "title"] as const;
+export type EventKind = (typeof EVENT_KINDS)[number];
+
+/** One recorded change on an item, append-only. `from` is null for creation; `note` is the status note, if any. */
+export type ItemEvent = { seq: number; kind: EventKind; from: string | null; to: string | null; note: string | null; createdAt: string };
+
 export const LINK_STATES = ["awaiting-approval", "creating", "unknown", "pending", "open", "closed", "error"] as const;
 export type LinkState = (typeof LINK_STATES)[number];
 
@@ -884,6 +890,8 @@ export function addItem(db: DatabaseSync, input: NewItem, intent?: AutoIntent): 
     const insertTag = db.prepare("INSERT OR IGNORE INTO tags (project_id, item_id, tag) VALUES (?, ?, ?)");
     for (const tag of normalizeTags(input.tags)) insertTag.run(projectId, id, tag);
     const key = { projectId, id };
+    recordEvent(db, key, "created", null, "open", null, timestamp);
+    if (priority !== "normal") recordEvent(db, key, "priority", null, priority, null, timestamp);
     persistAutoIntent(db, key, intent);
     return key;
   });
@@ -893,12 +901,16 @@ export function addItem(db: DatabaseSync, input: NewItem, intent?: AutoIntent): 
 export function updateItem(db: DatabaseSync, key: ItemKey, patch: ItemPatch, intent?: AutoIntent): Item {
   transaction(db, () => {
     // Read under the write lock so a concurrent delete can't slip in between.
-    const { projectId, id } = requireItem(db, key);
+    const item = requireItem(db, key);
+    const { projectId, id } = item;
+    const timestamp = now();
     const sets: string[] = [];
     const values: (string | number | null)[] = [];
-    if (patch.title !== undefined) { sets.push("title = ?"); values.push(cleanTitle(patch.title)); }
+    let title: string | undefined;
+    let priority: Priority | undefined;
+    if (patch.title !== undefined) { title = cleanTitle(patch.title); sets.push("title = ?"); values.push(title); }
     if (patch.body !== undefined) { sets.push("body = ?"); values.push(cleanOptional(patch.body)); }
-    if (patch.priority !== undefined) { sets.push("priority = ?"); values.push(PRIORITIES.indexOf(requirePriority(patch.priority))); }
+    if (patch.priority !== undefined) { priority = requirePriority(patch.priority); sets.push("priority = ?"); values.push(PRIORITIES.indexOf(priority)); }
     if (patch.fileRef !== undefined) { sets.push("file_ref = ?"); values.push(cleanOptional(patch.fileRef)); }
     let tagsChanged = false;
     const removeTag = db.prepare("DELETE FROM tags WHERE project_id = ? AND item_id = ? AND tag = ?");
@@ -906,8 +918,10 @@ export function updateItem(db: DatabaseSync, key: ItemKey, patch: ItemPatch, int
     const insertTag = db.prepare("INSERT OR IGNORE INTO tags (project_id, item_id, tag) VALUES (?, ?, ?)");
     for (const tag of normalizeTags(patch.addTags)) tagsChanged = Number(insertTag.run(projectId, id, tag).changes) > 0 || tagsChanged;
     sets.push("updated_at = ?");
-    values.push(now());
+    values.push(timestamp);
     db.prepare(`UPDATE items SET ${sets.join(", ")} WHERE project_id = ? AND id = ?`).run(...values, projectId, id);
+    if (title !== undefined && title !== item.title) recordEvent(db, key, "title", item.title, title, null, timestamp);
+    if (priority !== undefined && priority !== item.priority) recordEvent(db, key, "priority", item.priority, priority, null, timestamp);
     if (patch.title !== undefined || patch.body !== undefined || patch.fileRef !== undefined || tagsChanged) enqueueLinked(db, key, "update");
     persistAutoIntent(db, key, intent);
   });
@@ -931,6 +945,20 @@ function insertNote(db: DatabaseSync, key: ItemKey, status: Status | null, body:
   return seq;
 }
 
+/** Appends one history row; callers already hold the item's write transaction. */
+function recordEvent(db: DatabaseSync, key: ItemKey, kind: EventKind, from: string | null, to: string | null, note: string | null, timestamp: string): void {
+  const seq = Number((db.prepare("SELECT coalesce(max(seq), 0) + 1 AS seq FROM events WHERE project_id = ? AND item_id = ?").get(key.projectId, key.id) as { seq: number }).seq);
+  db.prepare("INSERT INTO events (project_id, item_id, seq, kind, from_value, to_value, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(key.projectId, key.id, seq, kind, from, to, note, timestamp);
+}
+
+/** An item's recorded history, newest first; `limit` 0 returns every event. */
+export function listEvents(db: DatabaseSync, key: ItemKey, limit = 0): ItemEvent[] {
+  if (!Number.isSafeInteger(limit) || limit < 0) throw new Error("limit must be a non-negative safe integer.");
+  const rows = db.prepare("SELECT seq, kind, from_value, to_value, note, created_at FROM events WHERE project_id = ? AND item_id = ? ORDER BY seq DESC LIMIT ?")
+    .all(key.projectId, key.id, limit === 0 ? -1 : limit) as { seq: number; kind: EventKind; from_value: string | null; to_value: string | null; note: string | null; created_at: string }[];
+  return rows.map((row) => ({ seq: Number(row.seq), kind: row.kind, from: row.from_value, to: row.to_value, note: row.note, createdAt: row.created_at }));
+}
+
 /** Moves an item to a new status; `note` is recorded as a note tagged with the new status. */
 export function setStatus(db: DatabaseSync, key: ItemKey, status: Status, note?: string, closeOnDone = true): Item {
   if (!(STATUSES as readonly string[]).includes(status)) throw new Error(`status must be one of: ${STATUSES.join(", ")}.`);
@@ -942,6 +970,7 @@ export function setStatus(db: DatabaseSync, key: ItemKey, status: Status, note?:
     db.prepare("UPDATE items SET status = ?, closed_at = ?, updated_at = ? WHERE project_id = ? AND id = ?").run(
       status, closed ? (item.closedAt && item.status === status ? item.closedAt : timestamp) : null, timestamp, item.projectId, item.id,
     );
+    if (item.status !== status) recordEvent(db, key, "status", item.status, status, trimmedNote ?? null, timestamp);
     if (trimmedNote) enqueueLinked(db, key, "comment", null, insertNote(db, item, status, trimmedNote, timestamp));
     // Sync the transition, not the target: done -> doing reopens, doing -> open does nothing.
     const wasClosed = item.status === "done" || item.status === "dropped";
@@ -1580,7 +1609,7 @@ export function editorText(item: Item): string {
   return item.body ? `${item.title}\n\n${item.body}` : item.title;
 }
 
-export function formatItemDetail(item: Item): string {
+export function formatItemDetail(item: Item, events?: ItemEvent[]): string {
   const lines = [
     `#${item.id} ${item.title}`,
     `project:  ${item.project}`,
@@ -1591,6 +1620,7 @@ export function formatItemDetail(item: Item): string {
   if (item.fileRef) lines.push(`file:     ${item.fileRef}`);
   lines.push(`created:  ${item.createdAt.slice(0, 16).replace("T", " ")}${item.host ? ` on ${item.host}` : ""}${item.source ? ` via ${item.source}` : ""}`);
   lines.push(...formatLinkDetails(item.links ?? []));
+  if (events?.length) lines.push("history:", ...events.map((event) => `  ${formatEvent(event)}`));
   if (item.body) lines.push("", item.body);
   if (item.notes?.length) lines.push("", "notes:", ...item.notes.map(formatNote));
   return lines.join("\n");
@@ -1623,6 +1653,19 @@ export function formatNote(note: Note): string {
   const [first = "", ...rest] = note.body.split("\n");
   const head = `  ${note.createdAt.slice(0, 10)} ${(note.status ?? "note").padEnd(7)} `;
   return [head + first, ...rest.map((line) => `${" ".repeat(head.length)}${line}`)].join("\n");
+}
+
+/** One history line: timestamp, kind, the change, and the note's first line. */
+export function formatEvent(event: ItemEvent): string {
+  const when = event.createdAt.slice(0, 16).replace("T", " ");
+  const change = event.kind === "created" ? `created${event.to ? ` (${event.to})` : ""}` : event.from === null ? `set ${event.to ?? "?"}` : `${event.from} -> ${event.to ?? "?"}`;
+  const note = event.note?.split("\n")[0]?.trim();
+  return `${when}  ${event.kind.padEnd(8)}  ${change}${note ? `  ${note}` : ""}`;
+}
+
+/** An item's history, newest first, under a one-line header. */
+export function formatEventLog(item: Item, events: ItemEvent[]): string {
+  return [`#${item.id} ${item.title}`, ...(events.length ? events.map((event) => `  ${formatEvent(event)}`) : ["  (no history recorded)"])].join("\n");
 }
 
 function formatMarkdownNotes(notes: Note[] = []): string[] {

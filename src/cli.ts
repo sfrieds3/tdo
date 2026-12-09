@@ -22,6 +22,7 @@ import {
   PRIORITIES,
   STATUS_FILTERS,
   formatCounts,
+  formatEventLog,
   formatItemDetail,
   formatItemLine,
   formatGroupedList,
@@ -78,6 +79,7 @@ usage:
                             truncated results show a notice (stderr with --json)
   tdo show [id]             ids are per project: 3 or #3 here, NAME#3 or KEY#3 elsewhere;
                             a filed item also answers to gh#45 or its issue URL
+  tdo log [id]              an item's history (status, priority and title changes), newest first
   tdo edit [id] [--title T] [-p PRIO] [-t +tag,~tag] [-b BODY] [-f REF]
                             ~tag removes a tag (quote a leading ~: -t '~tag')
                             no flags: edit title and body in $EDITOR
@@ -234,6 +236,8 @@ export type Io = {
 } & Interactive;
 
 const MULTI_COMMANDS = new Set(["start", "done", "drop", "reopen", "pick", "push"]);
+/** Recent history entries `tdo show` includes; `tdo log` prints all of them. */
+const SHOW_EVENTS = 5;
 /** Sources that mean a person typed the command (with a terminal attached). */
 
 function shellQuote(value: string): string {
@@ -726,7 +730,8 @@ export function run(argv: string[], io: Io): number {
         if (args.length) {
           try {
             const item = one();
-            emit(item, formatItemDetail(item));
+            const events = db.call("listEvents", item, SHOW_EVENTS);
+            emit({ ...item, events }, formatItemDetail(item, events));
             return 0;
           } catch (error) {
             // Only a missing item falls back to the trash; other errors (bad ref, usage) still surface.
@@ -742,7 +747,14 @@ export function run(argv: string[], io: Io): number {
           }
         }
         const item = one();
-        emit(item, formatItemDetail(item));
+        const events = db.call("listEvents", item, SHOW_EVENTS);
+        emit({ ...item, events }, formatItemDetail(item, events));
+        return 0;
+      }
+      case "log": {
+        const item = one();
+        const events = db.call("listEvents", item);
+        emit(events, formatEventLog(item, events));
         return 0;
       }
       case "edit": {
