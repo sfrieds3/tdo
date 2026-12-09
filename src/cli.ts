@@ -65,8 +65,8 @@ usage:
   tdo ls [-a] [-s STATUS] [-t TAGS] [-p PRIO] [-q TEXT] [-n N] [--linked] [--awaiting]
                             [--sort KEY] [--reverse]
                             N items (default ${DEFAULT_LIST_LIMIT}; 0 = all, no row cap)
-                            --sort: priority (default), created, updated, status, id
-                            --reverse lists the chosen order backwards (newest first)
+                            --sort: priority, created, updated, status, id
+                            --reverse inverts --sort, or the default listing order without it
                             -a groups by project, N items each (default ${DEFAULT_PER_PROJECT}; 0 = all)
                             ↗gh#42 filed as an issue, ↗… in progress, ↗! needs attention
                             truncated results show a notice (stderr with --json)
@@ -289,9 +289,8 @@ function tagEdits(values: string[] | undefined): { add: string[]; remove: string
   return { add, remove };
 }
 
-/** `--sort KEY`, validated with a usage error; the key defaults to priority when only --reverse is given. */
-function sortOption(value: string | undefined): SortKey {
-  if (value === undefined) return "priority";
+/** `--sort KEY`, validated with a usage error. */
+function sortOption(value: string): SortKey {
   const key = parseSortKey(value);
   if (!key) throw new UsageError(`--sort must be one of: ${SORT_KEYS.join(", ")}, got ${JSON.stringify(value)}.`);
   return key;
@@ -592,13 +591,17 @@ export function run(argv: string[], io: Io): number {
           ...(values.awaiting ? { awaiting: true } : {}),
         };
         // Undefined unless asked for, so the default ordering stays exactly as the database returns it.
-        const compare = values.sort !== undefined || values.reverse ? bySort(sortOption(values.sort), !!values.reverse) : undefined;
+        const compare = values.sort !== undefined ? bySort(sortOption(values.sort), !!values.reverse) : undefined;
+        // --reverse alone inverts the default listing instead of picking a sort key.
+        const reverseOnly = !!values.reverse && values.sort === undefined;
         if (!all) {
           const cap = limit ?? DEFAULT_LIST_LIMIT;
-          // A custom order must see every match before the row cap, or the cap would keep the wrong rows.
+          // A custom (or inverted) order must see every match before the row cap, or the cap would keep the wrong rows.
           const found = compare
             ? db.call("listItems", { ...filter, limit: 0 }).sort(compare)
-            : db.call("listItems", { ...filter, limit: cap === 0 ? 0 : Math.min(cap + 1, Number.MAX_SAFE_INTEGER) });
+            : reverseOnly
+              ? db.call("listItems", { ...filter, limit: 0 }).reverse()
+              : db.call("listItems", { ...filter, limit: cap === 0 ? 0 : Math.min(cap + 1, Number.MAX_SAFE_INTEGER) });
           const truncated = cap > 0 && found.length > cap;
           const items = truncated ? found.slice(0, cap) : found;
           emit(items, formatItemList(items, { color, truncated, issueIds: issueIdsFor(config, project().key) }));
@@ -610,7 +613,9 @@ export function run(argv: string[], io: Io): number {
         const items = db.call("listItems", { ...filter, limit: 0 });
         if (json) {
           const counts = new Map<string, number>();
-          const shown = items.sort(compare ?? byPriority).filter((item) => {
+          const ordered = items.sort(compare ?? byPriority);
+          if (reverseOnly) ordered.reverse();
+          const shown = ordered.filter((item) => {
             const seen = (counts.get(item.project) ?? 0) + 1;
             counts.set(item.project, seen);
             return perProject === 0 || seen <= perProject;
@@ -619,7 +624,7 @@ export function run(argv: string[], io: Io): number {
           if (shown.length < items.length) (io.err ?? console.error)(`tdo: ${LIST_TRUNCATED}`);
           return 0;
         }
-        emit(items, formatGroupedList(items, { perProject, color, compare, issueIds: (key) => issueIdsFor(config, key) }));
+        emit(items, formatGroupedList(items, { perProject, color, compare, reverse: reverseOnly, issueIds: (key) => issueIdsFor(config, key) }));
         return 0;
       }
       case "_fzf": {

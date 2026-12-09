@@ -1340,8 +1340,8 @@ const SORT_COMPARE: Record<SortKey, (a: Item, b: Item) => number> = {
 };
 
 /**
- * Comparator for `ls --sort KEY [--reverse]`. Ties fall back to the default order (so the result is
- * deterministic); `reverse` flips the whole comparison, not just the primary key.
+ * Comparator for `ls --sort KEY [--reverse]`. Ties fall back to `byPriority` (then the project key,
+ * so the result is deterministic); `reverse` flips the whole comparison, not just the primary key.
  */
 export function bySort(sort: SortKey, reverse = false): (a: Item, b: Item) => number {
   const compare = SORT_COMPARE[sort];
@@ -1351,10 +1351,11 @@ export function bySort(sort: SortKey, reverse = false): (a: Item, b: Item) => nu
   };
 }
 /**
- * Renders items grouped by project under a bold header, most urgent first, showing at most
- * `perProject` items per project (0 = all). Projects with the most urgent items come first.
+ * Renders items grouped by project under a bold header, showing at most `perProject` items per
+ * project (0 = all). Items and the project groups are ordered by `compare` (default: most urgent
+ * first); `reverse` inverts that whole order, including the group tie-breaks.
  */
-export function formatGroupedList(items: Item[], options: { perProject?: number; color?: boolean; empty?: string; issueIds?: (project: string) => boolean; compare?: (a: Item, b: Item) => number } = {}): string {
+export function formatGroupedList(items: Item[], options: { perProject?: number; color?: boolean; empty?: string; issueIds?: (project: string) => boolean; compare?: (a: Item, b: Item) => number; reverse?: boolean } = {}): string {
   if (!items.length) return options.empty ?? "(nothing here)";
   const { color } = options;
   const compare = options.compare ?? byPriority;
@@ -1363,6 +1364,10 @@ export function formatGroupedList(items: Item[], options: { perProject?: number;
   for (const item of items) groups.set(item.project, [...(groups.get(item.project) ?? []), item]);
   for (const group of groups.values()) group.sort(compare);
   const ordered = [...groups.entries()].sort(([keyA, a], [keyB, b]) => compare(a[0]!, b[0]!) || b.length - a.length || keyA.localeCompare(keyB));
+  if (options.reverse) {
+    for (const group of groups.values()) group.reverse();
+    ordered.reverse();
+  }
   return ordered.map(([key, group]) => {
     const urgent = group.filter((item) => item.priority === "urgent" || item.priority === "high").length;
     const summary = `${group.length} item${group.length === 1 ? "" : "s"}${urgent ? `, ${urgent}!` : ""}`;
