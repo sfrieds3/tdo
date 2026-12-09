@@ -1733,3 +1733,237 @@ export function formatMarkdown(items: Item[]): string {
   }
   return sections.join("\n\n") + (sections.length ? "\n" : "");
 }
+
+// ---------------------------------------------------------------------------
+// Import (the inverse of export): JSON items or a Markdown checklist
+
+/** One item read from an export or Markdown checklist, before it is written to a project. */
+export type ImportedItem = {
+  title: string;
+  body?: string;
+  priority?: Priority;
+  tags?: string[];
+  status?: Status;
+  fileRef?: string;
+  notes?: string[];
+};
+
+export type ImportOptions = {
+  project: Project | string;
+  items: ImportedItem[];
+  /** Update items whose title already exists instead of skipping them. */
+  update?: boolean;
+  /** Plan and report without writing anything. */
+  dryRun?: boolean;
+};
+
+export type ImportAction = "added" | "updated" | "skipped";
+export type ImportRow = { title: string; action: ImportAction; status: Status; id?: number };
+export type ImportResult = {
+  dryRun: boolean;
+  update: boolean;
+  /** Added items per status. */
+  imported: Record<Status, number>;
+  updated: number;
+  skipped: number;
+  items: ImportRow[];
+};
+
+function importField(value: unknown, what: string, index: number): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") throw new Error(`item ${index + 1}: ${what} must be a string.`);
+  return value;
+}
+
+function importStatus(value: unknown, index: number): Status | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const status = String(value).trim().toLowerCase();
+  if (!(STATUSES as readonly string[]).includes(status)) throw new Error(`item ${index + 1}: unknown status ${JSON.stringify(value)} (expected ${STATUSES.join(", ")}).`);
+  return status as Status;
+}
+
+/** Reads the JSON array written by `tdo export` (a single item object is accepted too). */
+export function parseImportJson(text: string): ImportedItem[] {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`invalid JSON: ${(error as Error).message}`);
+  }
+  const rows = Array.isArray(data) ? data : [data];
+  return rows.map((row, index): ImportedItem => {
+    if (!row || typeof row !== "object" || Array.isArray(row)) throw new Error(`item ${index + 1}: expected an object.`);
+    const record = row as Record<string, unknown>;
+    const title = importField(record.title, "title", index)?.replace(/\s+/g, " ").trim();
+    if (!title) throw new Error(`item ${index + 1}: title must not be empty.`);
+    const item: ImportedItem = { title };
+    const body = importField(record.body, "body", index);
+    if (body?.trim()) item.body = body;
+    if (record.priority !== undefined && record.priority !== null && record.priority !== "") {
+      const priority = parsePriority(record.priority);
+      if (!priority) throw new Error(`item ${index + 1}: unknown priority ${JSON.stringify(record.priority)} (expected ${PRIORITIES.join(", ")}).`);
+      item.priority = priority;
+    }
+    const status = importStatus(record.status, index);
+    if (status) item.status = status;
+    if (record.tags !== undefined && record.tags !== null) {
+      if (!Array.isArray(record.tags) && typeof record.tags !== "string") throw new Error(`item ${index + 1}: tags must be an array of strings.`);
+      item.tags = normalizeTags(Array.isArray(record.tags) ? record.tags.map(String) : [record.tags]);
+    }
+    const fileRef = importField(record.fileRef, "fileRef", index);
+    if (fileRef?.trim()) item.fileRef = fileRef.trim();
+    if (Array.isArray(record.notes)) {
+      const notes = record.notes.map((note) => (typeof note === "string" ? note : importField((note as Record<string, unknown> | null)?.body, "note body", index) ?? "")).map((note) => note.trim()).filter(Boolean);
+      if (notes.length) item.notes = notes;
+    }
+    return item;
+  });
+}
+
+/**
+ * Reads a Markdown checklist: `- [ ] title` / `- [x] title`, with the optional
+ * `#id`, `(priority #tag \`file\`)` metadata and indented notes that
+ * `formatMarkdown` writes. `##` headings group items and are ignored: everything
+ * is imported into the selected project.
+ */
+export function parseImportMarkdown(text: string): ImportedItem[] {
+  const items: ImportedItem[] = [];
+  let current: ImportedItem | undefined;
+  for (const line of text.split(/\r?\n/)) {
+    const checkbox = /^\s*[-*]\s+\[([ xX])\]\s*(.*)$/.exec(line);
+    if (checkbox) {
+      current = markdownImportItem(checkbox[1] !== " ", checkbox[2]!);
+      if (current) items.push(current);
+      continue;
+    }
+    const note = /^\s{2,}[-*]\s+(.*)$/.exec(line);
+    if (note && current) {
+      const body = note[1]!.replace(/^\d{4}-\d{2}-\d{2}(?:\s+\w+)?:\s*/, "").trim();
+      if (body) (current.notes ??= []).push(body);
+      continue;
+    }
+    if (/^\s*#/.test(line)) current = undefined;
+  }
+  return items;
+}
+
+/** Parses the metadata suffix formatMarkdown writes; undefined when it is really part of the title. */
+function markdownImportMeta(meta: string): { priority?: Priority; tags?: string[]; fileRef?: string; dropped?: boolean } | undefined {
+  let rest = meta;
+  let fileRef: string | undefined;
+  const file = /`([^`]*)`/.exec(rest);
+  if (file) {
+    fileRef = file[1]!.trim() || undefined;
+    rest = rest.replace(file[0], " ");
+  }
+  let priority: Priority | undefined;
+  let dropped = false;
+  const tags: string[] = [];
+  for (const token of rest.split(/\s+/).filter(Boolean)) {
+    if (token === "dropped") dropped = true;
+    else if (/^#[^\s#]+$/.test(token)) tags.push(token.slice(1));
+    else {
+      const parsed = parsePriority(token);
+      if (!parsed || parsed !== token.toLowerCase()) return undefined;
+      priority = parsed;
+    }
+  }
+  return { priority, tags: tags.length ? normalizeTags(tags) : undefined, fileRef, dropped };
+}
+
+function markdownImportItem(checked: boolean, text: string): ImportedItem | undefined {
+  let title = text.trim().replace(/^#\d+\s+/, "");
+  const item: ImportedItem = { title, status: checked ? "done" : "open" };
+  const suffix = /^(.*) \(([^()]*)\)$/.exec(title);
+  const meta = suffix ? markdownImportMeta(suffix[2]!) : undefined;
+  if (suffix && meta) {
+    title = suffix[1]!.trim();
+    item.title = title;
+    if (meta.priority) item.priority = meta.priority;
+    if (meta.tags) item.tags = meta.tags;
+    if (meta.fileRef) item.fileRef = meta.fileRef;
+    if (meta.dropped) item.status = "dropped";
+  }
+  return title ? item : undefined;
+}
+
+/** Parses an import payload, detecting JSON by its leading bracket and Markdown otherwise. */
+export function parseImport(text: string): ImportedItem[] {
+  const trimmed = text.trim();
+  if (!trimmed) throw new Error("nothing to import: input is empty.");
+  return trimmed.startsWith("[") || trimmed.startsWith("{") ? parseImportJson(trimmed) : parseImportMarkdown(text);
+}
+
+/**
+ * Writes parsed items into one project. Export ids are per project and are not
+ * reused: every item gets a fresh id here. Items whose exact title already exists
+ * are skipped unless `update` is set, and each item is written on its own (a
+ * failure part-way leaves the earlier ones in place).
+ */
+export function importItems(db: DatabaseSync, options: ImportOptions): ImportResult {
+  const project = typeof options.project === "string" ? projectFromKey(options.project) : options.project;
+  const result: ImportResult = {
+    dryRun: !!options.dryRun, update: !!options.update,
+    imported: { open: 0, doing: 0, done: 0, dropped: 0 }, updated: 0, skipped: 0, items: [],
+  };
+  // Existing titles in this project; the oldest item wins when several share a title.
+  const existing = new Map<string, Item>();
+  for (const item of listItems(db, { project: project.key, status: "all", limit: 0 })) {
+    const seen = existing.get(item.title);
+    if (!seen || item.id < seen.id) existing.set(item.title, item);
+  }
+  // Titles a dry run would have written, so it reports the same duplicate handling as a real run.
+  const planned = new Set<string>();
+  for (const input of options.items) {
+    const title = cleanTitle(input.title);
+    const status = input.status ?? "open";
+    const match = existing.get(title);
+    const duplicate = !!match || planned.has(title);
+    if (duplicate && !options.update) {
+      result.skipped++;
+      result.items.push({ title, action: "skipped", status: match?.status ?? status, ...(match ? { id: match.id } : {}) });
+      continue;
+    }
+    if (options.dryRun) {
+      if (duplicate) {
+        result.updated++;
+        result.items.push({ title, action: "updated", status, ...(match ? { id: match.id } : {}) });
+      } else {
+        planned.add(title);
+        result.imported[status]++;
+        result.items.push({ title, action: "added", status });
+      }
+      continue;
+    }
+    if (match) {
+      const wanted = input.tags === undefined ? undefined : new Set(normalizeTags(input.tags));
+      const currentTags = new Set(match.tags);
+      let item = updateItem(db, match, {
+        ...(input.body !== undefined ? { body: input.body } : {}),
+        ...(input.priority !== undefined ? { priority: input.priority } : {}),
+        ...(input.fileRef !== undefined ? { fileRef: input.fileRef } : {}),
+        ...(wanted ? { addTags: [...wanted].filter((tag) => !currentTags.has(tag)), removeTags: [...currentTags].filter((tag) => !wanted.has(tag)) } : {}),
+      });
+      if (input.status !== undefined && item.status !== status) item = setStatus(db, item, status);
+      // Re-importing the same export with --update must not duplicate its notes.
+      const knownNotes = new Set(item.notes.map((note) => note.body));
+      for (const note of input.notes ?? []) {
+        if (knownNotes.has(note)) continue;
+        knownNotes.add(note);
+        item = addNote(db, item, note);
+      }
+      result.updated++;
+      result.items.push({ title, action: "updated", status: item.status, id: item.id });
+      continue;
+    }
+    let item = addItem(db, {
+      project, title, body: input.body, priority: input.priority, tags: input.tags, fileRef: input.fileRef, source: "import",
+    });
+    if (status !== "open") item = setStatus(db, item, status);
+    for (const note of input.notes ?? []) item = addNote(db, item, note);
+    existing.set(title, item);
+    result.imported[status]++;
+    result.items.push({ title, action: "added", status, id: item.id });
+  }
+  return result;
+}
