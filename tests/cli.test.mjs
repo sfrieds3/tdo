@@ -160,6 +160,46 @@ test("list limits disclose actual truncation without changing JSON output", () =
   assert.throws(() => tdo("ls", "--limit=9007199254740992"), /non-negative integer/);
 });
 
+test("ls --sort reorders by key and --reverse flips it, leaving the default alone", () => {
+  const tdo = harness();
+  tdo("add", "low one", "-p", "low");
+  tdo("add", "urgent one", "-p", "urgent");
+  tdo("add", "normal one", "-p", "normal");
+  tdo("start", "3");
+  tdo("done", "1");
+  const ids = (...args) => tdo("ls", ...args, "--json").json().map((item) => item.id);
+  const timestamps = (field, ...args) => tdo("ls", "-s", "all", ...args, "--json").json().map((item) => item[field]);
+  const ascending = (values) => values.every((value, i) => i === 0 || values[i - 1] <= value);
+  const descending = (values) => values.every((value, i) => i === 0 || values[i - 1] >= value);
+
+  assert.deepEqual(ids(), [3, 2], "default order is unchanged");
+  assert.deepEqual(ids("--sort", "priority"), [2, 3]);
+  assert.deepEqual(ids("--sort", "priority", "--reverse"), [3, 2]);
+  assert.deepEqual(ids("--reverse"), [3, 2], "--reverse alone reverses priority");
+  assert.deepEqual(ids("--sort", "id"), [2, 3]);
+  assert.deepEqual(ids("--sort", "id", "-s", "all"), [1, 2, 3]);
+  assert.deepEqual(ids("--sort", "id", "--reverse", "-s", "all"), [3, 2, 1]);
+  assert.deepEqual(ids("--sort", "status", "-s", "all"), [3, 2, 1]);
+  assert.deepEqual(ids("--sort", "status", "--reverse", "-s", "all"), [1, 2, 3]);
+  assert.ok(ascending(timestamps("createdAt", "--sort", "created")));
+  assert.ok(descending(timestamps("createdAt", "--sort", "created", "--reverse")));
+  assert.ok(ascending(timestamps("updatedAt", "--sort", "updated")));
+  assert.ok(descending(timestamps("updatedAt", "--sort", "updated", "--reverse")));
+  assert.throws(() => tdo("ls", "--sort", "nope"), /--sort must be one of: priority, created, updated, status, id/);
+});
+
+test("ls --sort applies before the row limit and within -a groups", () => {
+  const tdo = harness();
+  for (const title of ["a", "b", "c"]) tdo("add", title);
+  const limited = tdo("ls", "--sort", "id", "--reverse", "-n", "2", "--json");
+  assert.deepEqual(limited.json().map((item) => item.id), [3, 2], "the cap keeps the first rows of the requested order");
+  assert.match(limited.err, /more items/);
+  assert.equal(tdo("ls", "--sort", "id", "--reverse", "-n", "2").out.split("\n").length, 3, "two items and a truncation notice");
+  assert.match(tdo("ls", "-a", "--sort", "id", "--reverse").out, /#3[\s\S]*#2[\s\S]*#1/);
+  assert.deepEqual(tdo("ls", "-a", "--sort", "id", "--reverse", "--json").json().map((item) => item.id), [3, 2, 1]);
+  assert.deepEqual(tdo("ls", "-a", "--sort", "id", "--reverse", "-n", "2", "--json").json().map((item) => item.id), [3, 2]);
+});
+
 test("unlimited lists, exports, and browser candidates include rows beyond 5000", (t) => {
   let picked = 0;
   const tdo = harness({ pick: (lines) => { picked = lines.length; return [lines.at(-1).split("\t")[0]]; } });

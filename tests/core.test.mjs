@@ -200,6 +200,25 @@ test("listItems accepts zero as unlimited and rejects invalid limits", () => {
   } finally { db.close(); }
 });
 
+test("bySort orders by key, reverses, and falls back to the default order", () => {
+  const db = tdo.openDb(":memory:");
+  try {
+    const project = { key: "github.com/example/widgets", name: "widgets" };
+    const low = tdo.addItem(db, { project, title: "low", priority: "low" });
+    const urgent = tdo.addItem(db, { project, title: "urgent", priority: "urgent" });
+    const doing = tdo.addItem(db, { project, title: "doing" });
+    tdo.setStatus(db, doing, "doing");
+    const ids = (items) => items.map((item) => item.id);
+    const items = tdo.listItems(db, { limit: 0 });
+    assert.deepEqual(ids([...items].sort(tdo.bySort("priority"))), [urgent.id, doing.id, low.id]);
+    assert.deepEqual(ids([...items].sort(tdo.bySort("priority", true))), [low.id, doing.id, urgent.id]);
+    assert.deepEqual(ids([...items].sort(tdo.bySort("status"))), [doing.id, urgent.id, low.id]);
+    assert.deepEqual(ids([...items].sort(tdo.bySort("id", true))), [doing.id, urgent.id, low.id]);
+    assert.equal(tdo.parseSortKey("Created"), "created");
+    assert.equal(tdo.parseSortKey("nope"), undefined);
+  } finally { db.close(); }
+});
+
 test("item numbers are per project and never reused", () => {
   const db = tdo.openDb(":memory:");
   const widgets = "github.com/example/widgets";

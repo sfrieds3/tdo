@@ -1321,18 +1321,48 @@ export function byPriority(a: Item, b: Item): number {
     || a.id - b.id;
 }
 
+/** Keys accepted by `tdo ls --sort`. */
+export const SORT_KEYS = ["priority", "created", "updated", "status", "id"] as const;
+export type SortKey = (typeof SORT_KEYS)[number];
+
+export function parseSortKey(value: unknown): SortKey | undefined {
+  if (typeof value !== "string") return undefined;
+  const text = value.trim().toLowerCase();
+  return SORT_KEYS.find((key) => key === text);
+}
+
+const SORT_COMPARE: Record<SortKey, (a: Item, b: Item) => number> = {
+  priority: byPriority,
+  created: (a, b) => a.createdAt.localeCompare(b.createdAt),
+  updated: (a, b) => a.updatedAt.localeCompare(b.updatedAt),
+  status: (a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status],
+  id: (a, b) => a.id - b.id || a.project.localeCompare(b.project),
+};
+
+/**
+ * Comparator for `ls --sort KEY [--reverse]`. Ties fall back to the default order (so the result is
+ * deterministic); `reverse` flips the whole comparison, not just the primary key.
+ */
+export function bySort(sort: SortKey, reverse = false): (a: Item, b: Item) => number {
+  const compare = SORT_COMPARE[sort];
+  return (a, b) => {
+    const result = compare(a, b) || byPriority(a, b) || a.project.localeCompare(b.project);
+    return reverse ? -result : result;
+  };
+}
 /**
  * Renders items grouped by project under a bold header, most urgent first, showing at most
  * `perProject` items per project (0 = all). Projects with the most urgent items come first.
  */
-export function formatGroupedList(items: Item[], options: { perProject?: number; color?: boolean; empty?: string; issueIds?: (project: string) => boolean } = {}): string {
+export function formatGroupedList(items: Item[], options: { perProject?: number; color?: boolean; empty?: string; issueIds?: (project: string) => boolean; compare?: (a: Item, b: Item) => number } = {}): string {
   if (!items.length) return options.empty ?? "(nothing here)";
   const { color } = options;
+  const compare = options.compare ?? byPriority;
   const perProject = options.perProject ?? DEFAULT_PER_PROJECT;
   const groups = new Map<string, Item[]>();
   for (const item of items) groups.set(item.project, [...(groups.get(item.project) ?? []), item]);
-  for (const group of groups.values()) group.sort(byPriority);
-  const ordered = [...groups.entries()].sort(([keyA, a], [keyB, b]) => byPriority(a[0]!, b[0]!) || b.length - a.length || keyA.localeCompare(keyB));
+  for (const group of groups.values()) group.sort(compare);
+  const ordered = [...groups.entries()].sort(([keyA, a], [keyB, b]) => compare(a[0]!, b[0]!) || b.length - a.length || keyA.localeCompare(keyB));
   return ordered.map(([key, group]) => {
     const urgent = group.filter((item) => item.priority === "urgent" || item.priority === "high").length;
     const summary = `${group.length} item${group.length === 1 ? "" : "s"}${urgent ? `, ${urgent}!` : ""}`;
