@@ -8,6 +8,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
+import { COMPLETION_SHELLS, completionHint, completionScript, isCompletionShell } from "./completion.ts";
 import { floatingBackend, launchFloatingBrowser } from "./floating.ts";
 import { launchRexWork, pickRexWork, rexWorkSetup } from "./rex-work.ts";
 import { createStore, parseTarget, saveDbTarget, serveRpc, type Store } from "./store.ts";
@@ -88,6 +89,7 @@ usage:
   tdo projects              all projects with active counts
   tdo project               show the resolved project key
   tdo paths                 show the database and config file locations
+  tdo completion <shell>    print a completion script for zsh, bash, or fish
   tdo skill [--all | --claude | --pi | --agents] [--local | --global] [--overwrite]
                             install the agent skill (default: --agents --global)
   tdo db use <target>        validate and save a local path or ssh:// URI
@@ -390,6 +392,14 @@ export function run(argv: string[], io: Io): number {
     return 0;
   }
   const json = !!values.json;
+  if (command === "completion") {
+    if (args.length !== 1) throw new UsageError(`usage: tdo completion ${COMPLETION_SHELLS.join("|")}`);
+    const shell = args[0]!;
+    if (!isCompletionShell(shell)) throw new UsageError(`unsupported shell: ${shell} (choose ${COMPLETION_SHELLS.join(", ")})`);
+    io.out(completionScript(shell)!);
+    (io.err ?? ((text: string) => console.error(text)))(completionHint(shell));
+    return 0;
+  }
   if (command === "skill") return skillCommand(args, io, json, values);
   const emit = (data: unknown, text: string) => io.out(json ? JSON.stringify(data, null, 2) : text);
   const cwd = values.C ? path.resolve(io.cwd, values.C) : io.cwd;

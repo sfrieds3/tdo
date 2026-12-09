@@ -48,6 +48,27 @@ cd ~/code/tdo && just link        # ~/.local/bin/tdo -> src/bin.mjs, plus the sk
 
 Without `just`: `ln -s ~/code/tdo/src/bin.mjs ~/.local/bin/tdo`.
 
+### Shell completions
+
+`tdo completion <shell>` prints a completion script for zsh, bash, or fish on stdout (commands, global flags, and item ids and tags completed from your backlog). The script is dependency-free; it shells out to `tdo ls --json` and `tdo tags` with a short timeout, and simply offers nothing if those fail.
+
+```sh
+# zsh: load compinit first, then for this session
+source <(tdo completion zsh)
+# or save it on your fpath as _tdo
+tdo completion zsh > "${fpath[1]}/_tdo"
+
+# bash
+source <(tdo completion bash)
+# or save it where bash-completion looks
+tdo completion bash > ~/.local/share/bash-completion/completions/tdo
+
+# fish
+tdo completion fish > ~/.config/fish/completions/tdo.fish
+# or for this session only
+tdo completion fish | source
+```
+
 ### Agent skill
 
 Once `tdo` is on `PATH`, install the bundled [agent skill](skills/tdo/SKILL.md) from any directory:
@@ -117,6 +138,7 @@ Use `@v0.2.3` to pin an exact release, or a local path (`"~/code/tdo"`) while ha
 | `tdo work` | [Pick an active item in Rex](#start-work-in-rex) and open a new worktree tab, optionally with Pi. |
 | `tdo count` | One-line summary, e.g. `4 open (1 urgent, 1 high)`. |
 | `tdo tags [-a]` · `tdo projects` · `tdo project` | Tag counts, every project, the resolved project key. |
+| `tdo completion zsh\|bash\|fish` | Print a shell completion script. |
 | `tdo export [-a] [--md]` | Dump everything as JSON, or as a Markdown checklist. |
 | `tdo migrate [--dry-run]` | Upgrade an older database: back it up, then print which ids changed. |
 
