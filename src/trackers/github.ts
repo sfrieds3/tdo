@@ -1,6 +1,6 @@
 /** GitHub issues through the `gh` CLI. Arguments are passed as an array (never a shell); bodies go on stdin. */
 import { spawnSync } from "node:child_process";
-import type { IssueUpdate, NewIssue, Tracker, TrackerResult } from "./types.ts";
+import type { IssueQuery, IssueUpdate, NewIssue, RemoteIssue, Tracker, TrackerResult } from "./types.ts";
 
 export const GH_TIMEOUT_MS = 10_000;
 
@@ -28,6 +28,15 @@ function describe(run: Run): string {
 
 const ISSUE_URL = /^https:\/\/([^/\s]+)\/([^/\s]+)\/([^/\s]+)\/issues\/(\d+)\/?$/;
 
+/** The subset of `gh issue list/view --json` output the inbound path reads. */
+type GhIssue = { number: number; title: string; body: string | null; state: string; labels: { name: string }[]; url: string };
+
+const ISSUE_FIELDS = "number,title,body,state,labels,url";
+
+function toRemoteIssue(issue: GhIssue): RemoteIssue {
+  return { id: String(issue.number), url: issue.url, title: issue.title, body: issue.body ?? "", state: issue.state.toLowerCase() === "closed" ? "closed" : "open", labels: (issue.labels ?? []).map((label) => label.name) };
+}
+
 export function parseGithubIssueUrl(url: string): { destination: string; id: string } | undefined {
   const match = ISSUE_URL.exec(url.trim());
   return match ? { destination: `${match[1]!.toLowerCase()}/${match[2]}/${match[3]}`, id: match[4]! } : undefined;
@@ -50,6 +59,18 @@ export function githubTracker(options: GhOptions): Tracker {
     const rateLimit = /rate.?limit|429/i.test(run.stderr);
     const attention = run.error?.code === "ENOENT" || /auth|not logged|permission|forbidden|not found|could not resolve to a (?:repository|issue)|could not find (?:issue|repository)|404|401|403|transferred|deleted/i.test(run.stderr);
     return { ok: false, kind: !rateLimit && attention ? "attention" : "retryable", message };
+  }
+
+  /** Shared JSON reader for the read-only issue commands. */
+  function readIssues(run: Run): TrackerResult<RemoteIssue[]> {
+    if (run.error || run.status !== 0) return failure(run);
+    try {
+      const parsed = JSON.parse(run.stdout) as unknown;
+      if (!Array.isArray(parsed) || !parsed.every((issue) => issue && typeof (issue as GhIssue).number === "number")) throw new Error("not an issue array");
+      return { ok: true, value: (parsed as GhIssue[]).map(toRemoteIssue) };
+    } catch {
+      return { ok: false, kind: "retryable", message: `unexpected gh issue output: ${JSON.stringify(run.stdout.trim().slice(0, 200))}` };
+    }
   }
 
   function mutate(args: string[], body?: string): TrackerResult<void> {
@@ -95,8 +116,26 @@ export function githubTracker(options: GhOptions): Tracker {
     return mutate(["edit", id, "--title", issue.title, "--body-file", "-", ...add.flatMap((label) => ["--add-label", label]), ...remove.flatMap((label) => ["--remove-label", label])], issue.body);
   }
 
+  function list(query: IssueQuery = {}): TrackerResult<RemoteIssue[]> {
+    return readIssues(gh(["issue", "list", "--repo", repo, "--state", query.state ?? "open", "--limit", String(query.limit ?? 100), "--json", ISSUE_FIELDS], options));
+  }
+
+  function get(id: string): TrackerResult<RemoteIssue> {
+    const run = gh(["issue", "view", id, "--repo", repo, "--json", ISSUE_FIELDS], options);
+    if (run.error || run.status !== 0) return failure(run);
+    try {
+      const issue = JSON.parse(run.stdout) as GhIssue;
+      if (!issue || typeof issue.number !== "number") throw new Error("not an issue");
+      return { ok: true, value: toRemoteIssue(issue) };
+    } catch {
+      return { ok: false, kind: "retryable", message: `unexpected gh issue view output: ${JSON.stringify(run.stdout.trim().slice(0, 200))}` };
+    }
+  }
+
   return {
     update,
+    list,
+    get,
     close: (id, reason) => mutate(["close", id, "--reason", reason]),
     reopen: (id) => mutate(["reopen", id]),
     comment: (id, body) => mutate(["comment", id, "--body-file", "-"], body),

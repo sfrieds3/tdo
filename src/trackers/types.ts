@@ -13,6 +13,19 @@ export type NewIssue = { title: string; body: string; labels: string[] };
 /** Label changes ride along with an update; missing labels are created first. */
 export type IssueUpdate = { title: string; body: string; addLabels?: string[]; removeLabels?: string[] };
 
+/** An issue read back from the tracker. `state` is the issue's own, not the local link's. */
+export type RemoteIssue = {
+  /** Issue number as a string, matching `Link.externalId`. */
+  id: string;
+  url: string;
+  title: string;
+  body: string;
+  state: "open" | "closed";
+  labels: string[];
+};
+
+export type IssueQuery = { state?: "open" | "closed" | "all"; limit?: number };
+
 export interface Tracker {
   readonly provider: string;
   /** Read-only health check: tool installed, authenticated for the destination's host. */
@@ -22,6 +35,10 @@ export interface Tracker {
   close(id: string, reason: "completed" | "not planned"): TrackerResult<void>;
   reopen(id: string): TrackerResult<void>;
   comment(id: string, body: string): TrackerResult<void>;
+  /** Lists issues in the destination, newest activity first. Open issues unless `state` says otherwise. */
+  list(query?: IssueQuery): TrackerResult<RemoteIssue[]>;
+  /** Reads one issue by number. */
+  get(id: string): TrackerResult<RemoteIssue>;
   /** Parses an issue URL into its destination and number, or undefined if it isn't one. */
   parseIssueUrl(url: string): { destination: string; id: string } | undefined;
 }

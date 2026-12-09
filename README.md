@@ -110,6 +110,7 @@ Use `@v0.2.3` to pin an exact release, or a local path (`"~/code/tdo"`) while ha
 | `tdo start` / `done` / `drop` / `reopen [id…] [-m NOTE]` | Change status; save the optional note separately from the body. |
 | `tdo note [id] <text…>` | Add a note without changing status. |
 | `tdo push [id…] [--attach URL \| --force \| --detach]` | [File GitHub issues](#github-issues), recover an uncertain attempt, or remove a local link. |
+| `tdo sync [--retry] [--pull] [-n N] [--no-labels] [--dry-run]` | Drain queued tracker operations, or with `--pull` [import and reconcile GitHub issues](#pulling-from-github). |
 | `tdo tracker [status\|approve\|revoke] [--yes]` | Inspect tracker settings and manage approval of repository settings. |
 | `tdo rm [id]` | Delete an item outright. |
 | `tdo pick [-a] [-s STATUS]` | Pick items with fzf and print their refs, for scripting: `tdo done $(tdo pick)`. |
@@ -141,7 +142,7 @@ Status notes (`tdo done 3 -m "fixed the empty-file case"`) and standalone notes 
 
 When Pi's `/tdo` **work on it** hands off an item with a confirmed existing open/closed GitHub link and a valid, approved tracker with issue sync enabled, it asks the agent to include `Closes https://HOST/OWNER/REPO/issues/42` in the resulting PR description. The fully qualified URL comes from the saved link, not the local tdo id or current filing destination, so cross-repository links remain unambiguous. Local tdo ids still never belong in commit messages, PR text, or branch names. Disabled, missing, invalid, unapproved/changed trackers and unlinked, awaiting, pending, creating, unknown, or malformed links produce no issue-closing instruction. Foreign-project picker items also omit the instruction because this checkout cannot verify their repository tracker policy; work from that project's checkout instead. This adds no filing, approval, or GitHub lookup.
 
-This version supports **manual filing, auto-on-tag, and one-way lifecycle sync** (tdo → GitHub). Only selected items become issues. Install and authenticate the [GitHub CLI](https://cli.github.com/) (`gh auth login`) on the machine where you run tdo. With an SSH database, `gh` still runs locally, never through the database helper.
+This version supports **manual filing, auto-on-tag, one-way lifecycle sync** (tdo → GitHub), and an explicit **inbound pull** (GitHub → tdo; see [Pulling from GitHub](#pulling-from-github)). Only selected items become issues. Install and authenticate the [GitHub CLI](https://cli.github.com/) (`gh auth login`) on the machine where you run tdo. With an SSH database, `gh` still runs locally, never through the database helper.
 
 Commit a tracker block in `.tdo/config.json` at the repository root:
 
@@ -168,6 +169,8 @@ tdo done 3 -m "fixed"        # commit locally, then post the note and close the 
 tdo edit 3 --title "new" --no-sync # commit and queue without contacting GitHub
 tdo sync                    # drain this project
 tdo sync --retry            # explicitly reset operations needing attention
+tdo sync --pull             # import open issues and pull closed/edited ones back
+tdo sync --pull --dry-run    # show what a pull would change
 ```
 
 Repository settings require **your approval**, saved in your local user config (`config.local.json`). Approval pins the normalized repository settings and resolved destination; changing either requires approval again. An interactive `push` can ask for approval, but scripts must first review `tracker status` and explicitly run `tdo tracker approve --yes`. `tdo tracker revoke` removes approval without deleting existing links or issues. `tracker status` can check `gh` health, but only an explicit `push` creates an issue.
@@ -196,7 +199,7 @@ A new issue contains the title and body, plus the file reference if present, wit
 
 #### Lifecycle sync
 
-- Title, body, file-reference and tag edits queue an issue update. Title and body are one-way, last-write-wins: a later tdo edit overwrites GitHub edits. Priority is not synced.
+- Title, body, file-reference and tag edits queue an issue update. Title and body are last-write-wins in each direction: a later tdo edit overwrites GitHub edits, and `sync --pull` only brings GitHub edits back when nothing local is queued.
 - Tags sync as labels (the tracker `tag` excepted), and missing labels are created in the repository. tdo records which labels it applied and only ever removes those, so labels added on GitHub, and configured `labels`, are left alone. Issues linked with `--attach`, or filed before tag sync, start with no record: tags are added, but nothing is removed until tdo has applied it.
 - Notes become separate comments. `done` and `drop` close with reasons `completed` and `not planned`; `reopen` reopens. A status note is posted before its close/reopen operation. With `closeOnDone: false`, notes still post, but close/reopen operations are not enqueued.
 - Item changes, notes and delivery intent commit together before any GitHub call. A tracker or SSH delivery failure never rolls back or fails an ordinary local mutation; warnings go to stderr, and `--json` stdout remains one document describing the committed local result.
@@ -206,6 +209,15 @@ A new issue contains the title and body, plus the file reference if present, wit
 - Per-link leases serialize drainers; operations keep their sequence across restarts and acknowledgements. Only consecutive, unleased updates coalesce; close/reopen history is preserved. A failed operation blocks the rest of its link but not other links. Crashed drainers' leases expire after 60 seconds.
 - Network/timeouts/rate limits are retried by later commands. Permission/auth/not-found failures, or five failed attempts, need attention and block delivery until `tdo sync --retry` explicitly resets them. Fix the cause first; `show` and `tracker status` explain queued/attention counts.
 - Updates, close and reopen are idempotent and delivered at least once. **A comment may be posted twice if its response or local acknowledgement is lost.** tdo cannot cancel an already-running GitHub call when a lease expires; stale owners cannot acknowledge or reorder the saved queue.
+
+#### Pulling from GitHub
+
+`tdo sync --pull` reads back from GitHub for the current project. It is explicit (ordinary commands never do it), requires the same approved tracker as outbound delivery, and never changes anything on GitHub.
+
+- Every linked item whose issue is open or closed is read back. If the issue was **closed on GitHub**, the local item becomes `done` with a note naming the issue; an item already `done` or `dropped` keeps its status. A reopened issue updates the link but does **not** reopen the local item, so local intent is never undone behind your back.
+- Issue **title and body** edits become local edits when the local item has not changed since the last successful delivery. The file reference is split back out of the issue body. When local work is queued or newer, that issue is skipped and reported: deliver local intent first with `tdo sync`.
+- **Open issues with no link in any project** are imported as items and linked to their issue number, so `gh#42` and the issue URL resolve immediately. Closed issues are only imported when already linked. The tracker `tag` and configured `labels` are not imported as tags; every other label becomes a tag (turn this off with `--no-labels`). Comments are not imported as notes.
+- At most `-n N` open issues are listed per pull (default 200). `--dry-run` reports what would happen without writing. Conflicts are skipped, never resolved by silently overwriting one side.
 
 #### Links and recovery
 
@@ -383,7 +395,7 @@ Items are renumbered per project in their original order, so the oldest item in 
 
 ### SSH remote database
 
-Install a compatible version of `tdo` and Node 22.18+ on the server. The remote noninteractive shell must find `tdo` on `PATH`; use the same tdo release on both ends. Unlimited list/export support was introduced in RPC protocol v2, structured notes and issue filing in v3, lifecycle queues in v4, consent-aware automatic filing in v5, and tag/label sync in v6. This release requires v6: upgrade both ends together. Older helpers are rejected rather than allowed to silently apply the old row ceiling. Configure SSH keys/agent, host keys, and any jump hosts with your normal SSH setup first. No daemon, database file synchronization, or network-mounted SQLite file is needed.
+Install a compatible version of `tdo` and Node 22.18+ on the server. The remote noninteractive shell must find `tdo` on `PATH`; use the same tdo release on both ends. Unlimited list/export support was introduced in RPC protocol v2, structured notes and issue filing in v3, lifecycle queues in v4, consent-aware automatic filing in v5, tag/label sync in v6, and inbound issue pull in v7. This release requires v7: upgrade both ends together. Older helpers are rejected rather than allowed to silently apply the old row ceiling. Configure SSH keys/agent, host keys, and any jump hosts with your normal SSH setup first. No daemon, database file synchronization, or network-mounted SQLite file is needed.
 
 ```sh
 tdo db use 'ssh://you@backlog-host/home/you/.local/share/tdo/tdo.db'
