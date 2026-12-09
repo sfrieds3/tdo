@@ -145,7 +145,7 @@ Use `@v0.2.3` to pin an exact release, or a local path (`"~/code/tdo"`) while ha
 | `tdo tags [-a]` · `tdo projects` · `tdo project` | Tag counts, every project, the resolved project key. |
 | `tdo completion zsh\|bash\|fish` | Print a shell completion script. |
 | `tdo export [-a] [--md]` | Dump everything as JSON, or as a Markdown checklist. |
-| `tdo import [FILE] [--update] [--dry-run]` | Load items from `tdo export` JSON or a Markdown checklist (stdin with `-`); skips titles already in the project unless `--update`. |
+| `tdo import [FILE] [--update] [--dry-run] [--merge]` | Load items from `tdo export` JSON or a Markdown checklist (stdin with `-`); skips titles already in the project unless `--update`. |
 | `tdo migrate [--dry-run]` | Upgrade an older database: back it up, then print which ids changed. |
 
 `-b -` (or `--body -`) reads the body from stdin for `add` and `edit`, so long bodies can be piped in without shell quoting:
@@ -169,7 +169,9 @@ Global options: `--db TARGET` for a one-off local or SSH database override, `--j
 
 `tdo export` always includes every matching item in the current project (all statuses by default); `-a` spans all projects and `-s` selects statuses. Exports, the CLI browser, and CLI fzf pickers have no row limit. Large SSH results can still exceed the transport byte/time bounds described below; that fails explicitly rather than returning a partial export.
 
-`tdo import` is the inverse: it reads the JSON array from `tdo export`, or a Markdown checklist (`- [ ] title`, `- [x] title`, with the `##` project headings, metadata and notes `export --md` writes), from a file or stdin (`-`, or no file when input is piped). Items always land in the current project and get fresh ids, because export ids are per project. Titles, bodies, priorities, tags, file references, and notes carry over, and JSON keeps each item's status (a Markdown checklist only knows open and checked, so `doing` comes back as `open`). `##` headings only group and are otherwise ignored. An item whose exact title already exists in the project is skipped, or updated in place with `--update`. `--dry-run` reports what would happen without writing, and `--json` reports per-status counts and each item's action. Import never files GitHub issues.
+`tdo import` is the inverse: it reads the JSON array from `tdo export`, or a Markdown checklist (`- [ ] title`, `- [x] title`, with the `##` project headings, metadata and notes `export --md` writes), from a file or stdin (`-`, or no file when input is piped). Items always land in the current project and get fresh ids, because export ids are per project. JSON carries titles, bodies, priorities, tags, file references, notes and status. Markdown carries titles, priorities, tags, file references and notes, but not bodies, and a note's status is not kept (an exported `done: fixed it` note comes back untagged); a Markdown checklist also only knows open and checked, so `doing` comes back as `open`. `##` headings group items and name their source project without choosing the destination. A payload spanning more than one project (for example `tdo export -a`) is refused unless `--merge` says to fold them all into the current project. On an export-shaped line a leading `#N` is read as the export id; a hand-written title such as `#123 fix this` is left alone. An item whose exact title already exists in the project is skipped, or updated in place with `--update`. `--dry-run` reports what would happen without writing (also with `--update`), and `--json` reports per-status counts, each item's action and any warnings.
+
+Import is purely local: it never files GitHub issues and never queues tracker operations. Updating a linked item changes the local item only, with a warning that the linked issue was left unchanged.
 
 `-p` on `ls` means "this priority or more urgent", so `tdo ls -p high` shows urgent and high items. Priorities accept prefixes (`-p u`).
 

@@ -125,7 +125,7 @@ usage:
   tdo db check               check connection and schema
   tdo migrate [--dry-run]   upgrade an older database (backs it up first) and print id changes
   tdo export [-a] [--md]    dump all matching items as JSON (default) or Markdown; no row cap
-  tdo import [FILE] [--update] [--dry-run]
+  tdo import [FILE] [--update] [--dry-run] [--merge]
                             load tdo export JSON or a Markdown checklist (stdin with -)
                             into this project; existing titles are skipped unless --update
 
@@ -190,6 +190,7 @@ const OPTIONS = {
   md: { type: "boolean" },
   update: { type: "boolean" },
   "dry-run": { type: "boolean" },
+  merge: { type: "boolean" },
   source: { type: "string" },
   linked: { type: "boolean" },
   awaiting: { type: "boolean" },
@@ -939,10 +940,11 @@ export function run(argv: string[], io: Io): number {
         return 0;
       }
       case "import": {
-        if (args.length > 1) throw new UsageError("usage: tdo import [FILE] [--update] [--dry-run]");
+        if (args.length > 1) throw new UsageError("usage: tdo import [FILE] [--update] [--dry-run] [--merge]");
         if (all) throw new UsageError("tdo import writes into one project; use --project KEY instead of -a.");
         const text = readImportInput(args[0], io, cwd);
-        const result = db.call("importItems", { project: project(), items: parseImport(text), update: !!values.update, dryRun: !!values["dry-run"] });
+        const result = db.call("importItems", { project: project(), items: parseImport(text), update: !!values.update, dryRun: !!values["dry-run"], merge: !!values.merge });
+        for (const warning of result.warnings) warn(`tdo: ${warning}`);
         emit(result, formatImportResult(result));
         return 0;
       }

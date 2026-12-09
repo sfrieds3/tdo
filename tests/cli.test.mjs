@@ -699,6 +699,15 @@ test("import restores JSON exports and Markdown checklists", (t) => {
   assert.equal(firstAfter.priority, "urgent");
   assert.deepEqual(firstAfter.tags, ["updated"]);
 
+  // --update with --dry-run plans the update but writes nothing.
+  const secondBefore = inProject(gadgets).find((item) => item.title === "second");
+  rows.find((row) => row.title === "second").priority = "urgent";
+  fs.writeFileSync(backup, JSON.stringify(rows));
+  const dryUpdate = tdo("import", backup, "--project", gadgets, "--update", "--dry-run", "--json").json();
+  assert.equal(dryUpdate.dryRun, true);
+  assert.equal(dryUpdate.updated, 3);
+  assert.equal(inProject(gadgets).find((item) => item.title === "second").priority, secondBefore.priority);
+
   // Markdown checklist: headings group, metadata and notes come back, [x] is done.
   const checklist = path.join(dir, "checklist.md");
   fs.writeFileSync(checklist, tdo("export", "--md").out);

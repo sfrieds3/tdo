@@ -139,9 +139,9 @@ const project = object({ key: string, name: string, root: optional(string) });
 const key: Validator = (v) => !!v && typeof v === "object" && !Array.isArray(v) && string((v as core.ItemKey).projectId) && integer((v as core.ItemKey).id);
 const priority = oneOf(core.PRIORITIES);
 const newItem = object({ project: (v) => string(v) || project(v), title: string, body: optional(string), priority: optional(priority), tags: optional(strings), fileRef: optional(string), dueDate: optional(nullable(string)), source: optional(string), sessionId: optional(string), host: optional(string), createdByHuman: optional(boolean) });
-const importedItem: Validator = object({ title: string, body: optional(string), priority: optional(priority), tags: optional(strings), status: optional(oneOf(core.STATUSES)), fileRef: optional(string), notes: optional(strings) });
+const importedItem: Validator = object({ title: string, project: optional(string), body: optional(string), priority: optional(priority), tags: optional(strings), status: optional(oneOf(core.STATUSES)), fileRef: optional(string), notes: optional(strings) });
 const importedItems: Validator = (v) => Array.isArray(v) && v.every(importedItem);
-const importOptions = object({ project: (v) => string(v) || project(v), items: importedItems, update: optional(boolean), dryRun: optional(boolean) });
+const importOptions = object({ project: (v) => string(v) || project(v), items: importedItems, update: optional(boolean), dryRun: optional(boolean), merge: optional(boolean) });
 const patch = object({ title: optional(string), body: optional(nullable(string)), priority: optional(priority), addTags: optional(strings), removeTags: optional(strings), fileRef: optional(nullable(string)), dueDate: optional(nullable(string)) });
 const autoIntent = object({ provider: oneOf(["github"]), destination: string, tag: string, authorized: boolean });
 const importIssue = object({ project: string, provider: string, destination: string, externalId: string, url: string, title: string, body: optional(nullable(string)), tags: optional(strings), labels: optional(strings) });
@@ -198,7 +198,7 @@ const op = object({ seq: integer, op: oneOf(["update", "close", "reopen", "comme
 const resultValidators: Record<Operation, Validator> = {
   leaseLinkOps: boolean, nextLinkOp: nullable(op), ackOp: boolean, failOp: boolean, releaseLinkOps: boolean, retryLinkOps: number,
   listLinkedItems: array(item),
-  addItem: item, importItems: object({ dryRun: boolean, update: boolean, imported: object({ open: number, doing: number, done: number, dropped: number }), updated: number, skipped: number, items: array(object({ title: string, action: oneOf(["added", "updated", "skipped"]), status: oneOf(core.STATUSES), id: optional(integer) })) }), listItems: array(item), findItem: item, getItem: nullable(item), getItemByNumber: nullable(item), listEvents: array(event), updateItem: item, setStatus: item, addNote: item, deleteItem: item,
+  addItem: item, importItems: object({ dryRun: boolean, update: boolean, imported: object({ open: number, doing: number, done: number, dropped: number }), updated: number, skipped: number, items: array(object({ title: string, action: oneOf(["added", "updated", "skipped"]), status: oneOf(core.STATUSES), id: optional(integer) })), warnings: array(string) }), listItems: array(item), findItem: item, getItem: nullable(item), getItemByNumber: nullable(item), listEvents: array(event), updateItem: item, setStatus: item, addNote: item, deleteItem: item,
   findTrashItem: trashedItem, listTrash: array(trashedItem), restoreItem: item, purgeItem: trashedItem, purgeTrash: number, prunableItems: array(item), pruneItems: pruneResult,
   getLink: nullable(link), claimLinkCreate: object({ token: optional(string), link }), finishLinkCreate: nullable(link), expireStaleClaims: (v) => typeof v === "number",
   attachLink: link, detachLink: nullable(link), listLinkedIssueIds: array(string), importIssue: item, applyInbound: item, countLinks: linkCounts,

@@ -940,6 +940,15 @@ export function addItem(db: DatabaseSync, input: NewItem, intent?: AutoIntent): 
 }
 
 export function updateItem(db: DatabaseSync, key: ItemKey, patch: ItemPatch, intent?: AutoIntent): Item {
+  return applyItemUpdate(db, key, patch, intent, true);
+}
+
+/** Import writes are local-only: they never queue tracker operations for linked items. */
+function updateItemLocal(db: DatabaseSync, key: ItemKey, patch: ItemPatch): Item {
+  return applyItemUpdate(db, key, patch, undefined, false);
+}
+
+function applyItemUpdate(db: DatabaseSync, key: ItemKey, patch: ItemPatch, intent: AutoIntent | undefined, sync: boolean): Item {
   transaction(db, () => {
     // Read under the write lock so a concurrent delete can't slip in between.
     const item = requireItem(db, key);
@@ -964,7 +973,7 @@ export function updateItem(db: DatabaseSync, key: ItemKey, patch: ItemPatch, int
     db.prepare(`UPDATE items SET ${sets.join(", ")} WHERE project_id = ? AND id = ?`).run(...values, projectId, id);
     if (title !== undefined && title !== item.title) recordEvent(db, key, "title", item.title, title, null, timestamp);
     if (priority !== undefined && priority !== item.priority) recordEvent(db, key, "priority", item.priority, priority, null, timestamp);
-    if (patch.title !== undefined || patch.body !== undefined || patch.fileRef !== undefined || tagsChanged) enqueueLinked(db, key, "update");
+    if (sync && (patch.title !== undefined || patch.body !== undefined || patch.fileRef !== undefined || tagsChanged)) enqueueLinked(db, key, "update");
     persistAutoIntent(db, key, intent);
   });
   return requireItem(db, key);
@@ -1003,6 +1012,15 @@ export function listEvents(db: DatabaseSync, key: ItemKey, limit = 0): ItemEvent
 
 /** Moves an item to a new status; `note` is recorded as a note tagged with the new status. */
 export function setStatus(db: DatabaseSync, key: ItemKey, status: Status, note?: string, closeOnDone = true): Item {
+  return applyStatus(db, key, status, note, closeOnDone, true);
+}
+
+/** Import writes are local-only: the status and note are saved without queueing a close/reopen/comment. */
+function setStatusLocal(db: DatabaseSync, key: ItemKey, status: Status): Item {
+  return applyStatus(db, key, status, undefined, false, false);
+}
+
+function applyStatus(db: DatabaseSync, key: ItemKey, status: Status, note: string | undefined, closeOnDone: boolean, sync: boolean): Item {
   if (!(STATUSES as readonly string[]).includes(status)) throw new Error(`status must be one of: ${STATUSES.join(", ")}.`);
   const trimmedNote = note?.trim();
   const closed = status === "done" || status === "dropped";
@@ -1013,23 +1031,36 @@ export function setStatus(db: DatabaseSync, key: ItemKey, status: Status, note?:
       status, closed ? (item.closedAt && item.status === status ? item.closedAt : timestamp) : null, timestamp, item.projectId, item.id,
     );
     if (item.status !== status) recordEvent(db, key, "status", item.status, status, trimmedNote ?? null, timestamp);
-    if (trimmedNote) enqueueLinked(db, key, "comment", null, insertNote(db, item, status, trimmedNote, timestamp));
+    if (trimmedNote) {
+      const noteSeq = insertNote(db, item, status, trimmedNote, timestamp);
+      if (sync) enqueueLinked(db, key, "comment", null, noteSeq);
+    }
     // Sync the transition, not the target: done -> doing reopens, doing -> open does nothing.
     const wasClosed = item.status === "done" || item.status === "dropped";
-    if (closeOnDone && closed && item.status !== status) enqueueLinked(db, key, "close", status === "done" ? "completed" : "not planned");
-    if (closeOnDone && wasClosed && !closed) enqueueLinked(db, key, "reopen");
+    if (sync && closeOnDone && closed && item.status !== status) enqueueLinked(db, key, "close", status === "done" ? "completed" : "not planned");
+    if (sync && closeOnDone && wasClosed && !closed) enqueueLinked(db, key, "reopen");
   });
   return requireItem(db, key);
 }
 
 /** Adds a note without changing the item's status. */
 export function addNote(db: DatabaseSync, key: ItemKey, note: string): Item {
+  return addNoteImpl(db, key, note, true);
+}
+
+/** Import writes are local-only: the note is saved without queueing a tracker comment. */
+function addNoteLocal(db: DatabaseSync, key: ItemKey, note: string): Item {
+  return addNoteImpl(db, key, note, false);
+}
+
+function addNoteImpl(db: DatabaseSync, key: ItemKey, note: string, sync: boolean): Item {
   const body = note.trim();
   if (!body) throw new Error("note must not be empty.");
   transaction(db, () => {
     const item = requireItem(db, key);
     const timestamp = now();
-    enqueueLinked(db, key, "comment", null, insertNote(db, item, null, body, timestamp));
+    const noteSeq = insertNote(db, item, null, body, timestamp);
+    if (sync) enqueueLinked(db, key, "comment", null, noteSeq);
     db.prepare("UPDATE items SET updated_at = ? WHERE project_id = ? AND id = ?").run(timestamp, item.projectId, item.id);
   });
   return requireItem(db, key);
@@ -1740,6 +1771,8 @@ export function formatMarkdown(items: Item[]): string {
 /** One item read from an export or Markdown checklist, before it is written to a project. */
 export type ImportedItem = {
   title: string;
+  /** Source project recorded by a JSON (or Markdown heading) export; only used to detect multi-project payloads. */
+  project?: string;
   body?: string;
   priority?: Priority;
   tags?: string[];
@@ -1755,6 +1788,8 @@ export type ImportOptions = {
   update?: boolean;
   /** Plan and report without writing anything. */
   dryRun?: boolean;
+  /** Allow a payload spanning several projects, merging it all into one project. */
+  merge?: boolean;
 };
 
 export type ImportAction = "added" | "updated" | "skipped";
@@ -1767,6 +1802,8 @@ export type ImportResult = {
   updated: number;
   skipped: number;
   items: ImportRow[];
+  /** Local-only import notices, such as a linked issue that was deliberately not updated. */
+  warnings: string[];
 };
 
 function importField(value: unknown, what: string, index: number): string | undefined {
@@ -1797,6 +1834,8 @@ export function parseImportJson(text: string): ImportedItem[] {
     const title = importField(record.title, "title", index)?.replace(/\s+/g, " ").trim();
     if (!title) throw new Error(`item ${index + 1}: title must not be empty.`);
     const item: ImportedItem = { title };
+    const sourceProject = importField(record.project, "project", index);
+    if (sourceProject?.trim()) item.project = sourceProject.trim();
     const body = importField(record.body, "body", index);
     if (body?.trim()) item.body = body;
     if (record.priority !== undefined && record.priority !== null && record.priority !== "") {
@@ -1829,11 +1868,15 @@ export function parseImportJson(text: string): ImportedItem[] {
 export function parseImportMarkdown(text: string): ImportedItem[] {
   const items: ImportedItem[] = [];
   let current: ImportedItem | undefined;
+  let heading: string | undefined;
   for (const line of text.split(/\r?\n/)) {
     const checkbox = /^\s*[-*]\s+\[([ xX])\]\s*(.*)$/.exec(line);
     if (checkbox) {
       current = markdownImportItem(checkbox[1] !== " ", checkbox[2]!);
-      if (current) items.push(current);
+      if (current) {
+        if (heading) current.project = heading;
+        items.push(current);
+      }
       continue;
     }
     const note = /^\s{2,}[-*]\s+(.*)$/.exec(line);
@@ -1842,7 +1885,11 @@ export function parseImportMarkdown(text: string): ImportedItem[] {
       if (body) (current.notes ??= []).push(body);
       continue;
     }
-    if (/^\s*#/.test(line)) current = undefined;
+    const group = /^\s*#{1,6}\s+(.*)$/.exec(line);
+    if (group) {
+      heading = group[1]!.trim() || undefined;
+      current = undefined;
+    }
   }
   return items;
 }
@@ -1872,12 +1919,14 @@ function markdownImportMeta(meta: string): { priority?: Priority; tags?: string[
 }
 
 function markdownImportItem(checked: boolean, text: string): ImportedItem | undefined {
-  let title = text.trim().replace(/^#\d+\s+/, "");
-  const item: ImportedItem = { title, status: checked ? "done" : "open" };
-  const suffix = /^(.*) \(([^()]*)\)$/.exec(title);
+  const line = text.trim();
+  // Greedy on the title so a file reference such as `src/app/(marketing)/page.tsx` keeps its parentheses.
+  const suffix = /^(.*) \(([\s\S]*)\)$/.exec(line);
   const meta = suffix ? markdownImportMeta(suffix[2]!) : undefined;
+  // Only an export-shaped line (one with our metadata suffix) treats a leading #N as an id, so a hand-written "#123 title" survives.
+  const title = (suffix && meta ? suffix[1]!.trim().replace(/^#\d+\s+/, "").trim() : line);
+  const item: ImportedItem = { title, status: checked ? "done" : "open" };
   if (suffix && meta) {
-    title = suffix[1]!.trim();
     item.title = title;
     if (meta.priority) item.priority = meta.priority;
     if (meta.tags) item.tags = meta.tags;
@@ -1902,9 +1951,13 @@ export function parseImport(text: string): ImportedItem[] {
  */
 export function importItems(db: DatabaseSync, options: ImportOptions): ImportResult {
   const project = typeof options.project === "string" ? projectFromKey(options.project) : options.project;
+  const sources = new Set(options.items.flatMap((item) => (item.project ? [item.project] : [])));
+  if (!options.merge && sources.size > 1) {
+    throw new Error(`input spans ${sources.size} projects (${[...sources].join(", ")}); tdo import writes into one project. Use --merge to import them all into ${project.key}.`);
+  }
   const result: ImportResult = {
     dryRun: !!options.dryRun, update: !!options.update,
-    imported: { open: 0, doing: 0, done: 0, dropped: 0 }, updated: 0, skipped: 0, items: [],
+    imported: { open: 0, doing: 0, done: 0, dropped: 0 }, updated: 0, skipped: 0, items: [], warnings: [],
   };
   // Existing titles in this project; the oldest item wins when several share a title.
   const existing = new Map<string, Item>();
@@ -1938,19 +1991,21 @@ export function importItems(db: DatabaseSync, options: ImportOptions): ImportRes
     if (match) {
       const wanted = input.tags === undefined ? undefined : new Set(normalizeTags(input.tags));
       const currentTags = new Set(match.tags);
-      let item = updateItem(db, match, {
+      // Import is local-only, so linked items get the local change and a warning instead of queued tracker operations.
+      if (match.links.length) result.warnings.push(`#${match.id} ${match.title}: linked issue left unchanged (import is local-only).`);
+      let item = updateItemLocal(db, match, {
         ...(input.body !== undefined ? { body: input.body } : {}),
         ...(input.priority !== undefined ? { priority: input.priority } : {}),
         ...(input.fileRef !== undefined ? { fileRef: input.fileRef } : {}),
         ...(wanted ? { addTags: [...wanted].filter((tag) => !currentTags.has(tag)), removeTags: [...currentTags].filter((tag) => !wanted.has(tag)) } : {}),
       });
-      if (input.status !== undefined && item.status !== status) item = setStatus(db, item, status);
+      if (input.status !== undefined && item.status !== status) item = setStatusLocal(db, item, status);
       // Re-importing the same export with --update must not duplicate its notes.
       const knownNotes = new Set(item.notes.map((note) => note.body));
       for (const note of input.notes ?? []) {
         if (knownNotes.has(note)) continue;
         knownNotes.add(note);
-        item = addNote(db, item, note);
+        item = addNoteLocal(db, item, note);
       }
       result.updated++;
       result.items.push({ title, action: "updated", status: item.status, id: item.id });
@@ -1959,8 +2014,8 @@ export function importItems(db: DatabaseSync, options: ImportOptions): ImportRes
     let item = addItem(db, {
       project, title, body: input.body, priority: input.priority, tags: input.tags, fileRef: input.fileRef, source: "import",
     });
-    if (status !== "open") item = setStatus(db, item, status);
-    for (const note of input.notes ?? []) item = addNote(db, item, note);
+    if (status !== "open") item = setStatusLocal(db, item, status);
+    for (const note of input.notes ?? []) item = addNoteLocal(db, item, note);
     existing.set(title, item);
     result.imported[status]++;
     result.items.push({ title, action: "added", status, id: item.id });
