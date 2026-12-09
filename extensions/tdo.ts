@@ -163,13 +163,13 @@ async function finishItem(ctx: ExtensionContext, item: Item, valid: () => boolea
   return true;
 }
 async function deleteItem(ctx: ExtensionContext, item: Item, valid: () => boolean, refreshStatus: (ctx: ExtensionContext) => Promise<void>): Promise<boolean> {
-  if (!await ctx.ui.confirm(`Delete ${displayRef(ctx, item)}?`, item.title) || !valid()) return true;
+  if (!await ctx.ui.confirm(`Move ${displayRef(ctx, item)} to the trash?`, item.title) || !valid()) return true;
   await callStore("deleteItem", item);
   if (!valid()) return false;
   // Clears a deleted focus and drops the item from the footer counts.
   await refreshStatus(ctx);
   if (!valid()) return false;
-  ctx.ui.notify(`tdo: deleted ${displayRef(ctx, item)} ${item.title}`, "info");
+  ctx.ui.notify(`tdo: moved ${displayRef(ctx, item)} ${item.title} to the trash`, "info");
   return true;
 }
 

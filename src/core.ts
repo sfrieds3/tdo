@@ -735,10 +735,14 @@ type ItemRow = {
 };
 
 type NoteRow = { seq: number; status: Status | null; body: string; created_at: string };
-type LinkRow = { provider: string; destination: string; state: LinkState; attempt: string | null; external_id: string | null; url: string | null; error: string | null; claimed_at: string | null; created_at: string; synced_at: string | null; labels: string | null };
+type LinkRow = { provider: string; destination: string; state: LinkState; attempt: string | null; external_id: string | null; url: string | null; error: string | null; error_kind: string | null; claimed_at: string | null; created_at: string; synced_at: string | null; labels: string | null; next_op_seq: number; drain_owner: string | null; drain_until: string | null };
 
 function toLink(db: DatabaseSync, key: ItemKey, row: LinkRow): Link {
-  return { provider: row.provider, destination: row.destination, state: row.state, externalId: row.external_id, url: row.url, error: row.error, claimedAt: row.claimed_at, createdAt: row.created_at, syncedAt: row.synced_at, labels: row.labels ? JSON.parse(row.labels) as string[] : null, ...queueCounts(db, key, row.provider) };
+  return linkFromRow(row, queueCounts(db, key, row.provider));
+}
+
+function linkFromRow(row: LinkRow, counts: { queued: number; attention: number; syncError: string | null }): Link {
+  return { provider: row.provider, destination: row.destination, state: row.state, externalId: row.external_id, url: row.url, error: row.error, claimedAt: row.claimed_at, createdAt: row.created_at, syncedAt: row.synced_at, labels: row.labels ? JSON.parse(row.labels) as string[] : null, ...counts };
 }
 
 /** Adds notes and links to items read from `ITEM_SELECT`. */
@@ -790,15 +794,8 @@ export function getItemByNumber(db: DatabaseSync, project: string, id: number): 
  * (a bare project name must match exactly one project). A linked issue also names its item: `gh#45`
  * in `project`, or the issue URL from anywhere.
  */
-export function findItem(db: DatabaseSync, ref: string, project: string): Item {
-  const issue = parseIssueRef(ref);
-  if (issue) {
-    const found = findByIssue(db, issue, project);
-    // `gh#3` could also name item 3 of a project called "gh"; that only applies when no issue matches.
-    const projectNamed = !issue.destination && db.prepare("SELECT 1 FROM projects WHERE key = ? OR display_name = ?").get(ref.split("#")[0]!, ref.split("#")[0]!);
-    if (!(found instanceof Error)) return found;
-    if (!projectNamed) throw found;
-  }
+/** Resolves `3`, `#3`, `NAME#3`, or `KEY#3` to a project key and item number. */
+function projectAndNumber(db: DatabaseSync, ref: string, project: string): { key: string; number: number } {
   const match = /^(?:(.+?)#|#)?(\d+)$/.exec(ref.trim());
   const number = match ? Number(match[2]) : NaN;
   if (!match || !Number.isInteger(number) || number <= 0) throw new Error(`expected an item id, got ${JSON.stringify(ref)}.`);
@@ -811,6 +808,19 @@ export function findItem(db: DatabaseSync, ref: string, project: string): Item {
     else if (keys.length > 1) throw new Error(`${named} matches several projects: ${keys.join(", ")}.`);
     else throw new Error(`No tdo project ${named}.`);
   }
+  return { key, number };
+}
+
+export function findItem(db: DatabaseSync, ref: string, project: string): Item {
+  const issue = parseIssueRef(ref);
+  if (issue) {
+    const found = findByIssue(db, issue, project);
+    // `gh#3` could also name item 3 of a project called "gh"; that only applies when no issue matches.
+    const projectNamed = !issue.destination && db.prepare("SELECT 1 FROM projects WHERE key = ? OR display_name = ?").get(ref.split("#")[0]!, ref.split("#")[0]!);
+    if (!(found instanceof Error)) return found;
+    if (!projectNamed) throw found;
+  }
+  const { key, number } = projectAndNumber(db, ref, project);
   const item = getItemByNumber(db, key, number);
   if (!item) throw new Error(`No tdo item #${number} in ${key}.`);
   return item;
@@ -1159,11 +1169,103 @@ export function countLinks(db: DatabaseSync, project: string): Partial<Record<Li
   return result;
 }
 
+/** A trashed item, as `tdo trash` shows it: the saved item plus when it was deleted. */
+export type TrashedItem = Item & { deletedAt: string };
+
+/** Everything an item owns, saved as JSON in `trash.data` so it can be restored exactly. */
+type TrashSnapshot = { item: Record<string, string | number | null>; tags: string[]; notes: NoteRow[]; links: LinkRow[] };
+type TrashEntry = { deletedAt: string; snapshot: TrashSnapshot; projectKey: string };
+
+function parseTrash(data: string): TrashSnapshot {
+  return JSON.parse(data) as TrashSnapshot;
+}
+
+function readTrash(db: DatabaseSync, key: ItemKey): TrashEntry | undefined {
+  const row = db.prepare("SELECT t.deleted_at, t.data, p.key FROM trash t JOIN projects p ON p.id = t.project_id WHERE t.project_id = ? AND t.item_id = ?")
+    .get(key.projectId, key.id) as { deleted_at: string; data: string; key: string } | undefined;
+  return row ? { deletedAt: row.deleted_at, snapshot: parseTrash(row.data), projectKey: row.key } : undefined;
+}
+
+function trashedItem(entry: TrashEntry, key: ItemKey): TrashedItem {
+  const itemRow = { ...entry.snapshot.item, project_key: entry.projectKey, tag_list: entry.snapshot.tags.join(",") || null } as unknown as ItemRow;
+  const notes = entry.snapshot.notes.map((note) => ({ seq: Number(note.seq), status: note.status, body: note.body, createdAt: note.created_at }));
+  const links = entry.snapshot.links.map((link) => linkFromRow(link, { queued: 0, attention: 0, syncError: null }));
+  return { ...toItem(itemRow, notes, links), deletedAt: entry.deletedAt };
+}
+
+/** Moves an item (with its tags, notes, and links) to the trash instead of destroying it. */
 export function deleteItem(db: DatabaseSync, key: ItemKey): Item {
   return transaction(db, () => {
     const item = requireItem(db, key);
+    const snapshot: TrashSnapshot = {
+      item: db.prepare("SELECT * FROM items WHERE project_id = ? AND id = ?").get(item.projectId, item.id) as Record<string, string | number | null>,
+      tags: (db.prepare("SELECT tag FROM tags WHERE project_id = ? AND item_id = ? ORDER BY tag").all(item.projectId, item.id) as { tag: string }[]).map((row) => row.tag),
+      notes: db.prepare("SELECT seq, status, body, created_at FROM notes WHERE project_id = ? AND item_id = ? ORDER BY seq").all(item.projectId, item.id) as NoteRow[],
+      links: db.prepare("SELECT * FROM links WHERE project_id = ? AND item_id = ? ORDER BY provider").all(item.projectId, item.id) as LinkRow[],
+    };
+    db.prepare("INSERT OR REPLACE INTO trash (project_id, item_id, deleted_at, data) VALUES (?, ?, ?, ?)").run(item.projectId, item.id, now(), JSON.stringify(snapshot));
     db.prepare("DELETE FROM items WHERE project_id = ? AND id = ?").run(item.projectId, item.id);
     return item;
+  });
+}
+
+/** Trashed items, newest first; `project` limits it to one project's trash. */
+export function listTrash(db: DatabaseSync, project?: string): TrashedItem[] {
+  const rows = db.prepare(`SELECT t.project_id, t.item_id, t.deleted_at, t.data, p.key FROM trash t JOIN projects p ON p.id = t.project_id${project !== undefined ? " WHERE p.key = ?" : ""} ORDER BY t.deleted_at DESC, p.key, t.item_id`)
+    .all(...(project !== undefined ? [project] : [])) as { project_id: string; item_id: number; deleted_at: string; data: string; key: string }[];
+  return rows.map((row) => trashedItem({ deletedAt: row.deleted_at, snapshot: parseTrash(row.data), projectKey: row.key }, { projectId: row.project_id, id: Number(row.item_id) }));
+}
+
+/** Resolves a trashed item by the same `3` / `#3` / `NAME#3` / `KEY#3` refs as live items. */
+export function findTrash(db: DatabaseSync, ref: string, project: string): TrashedItem {
+  const { key, number } = projectAndNumber(db, ref, project);
+  const entry = listTrash(db, key).find((item) => item.id === number);
+  if (!entry) throw new Error(`No trashed item #${number} in ${key}.`);
+  return entry;
+}
+
+/** Puts a trashed item back exactly as it was; its number is never reused, so ids cannot collide. */
+export function restoreItem(db: DatabaseSync, key: ItemKey): Item {
+  return transaction(db, () => {
+    const entry = readTrash(db, key);
+    if (!entry) throw new Error(`No trashed item #${key.id} in project ${key.projectId}.`);
+    if (db.prepare("SELECT 1 FROM items WHERE project_id = ? AND id = ?").get(key.projectId, key.id)) throw new Error(`item #${key.id} already exists in ${entry.projectKey}; nothing restored.`);
+    const row = entry.snapshot.item;
+    db.prepare(`INSERT INTO items (project_id, id, title, body, priority, status, file_ref, source, session_id, host, created_at, updated_at, closed_at, created_by_human)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      key.projectId, key.id, row.title, row.body ?? null, row.priority ?? 2, row.status ?? "open", row.file_ref ?? null, row.source ?? null,
+      row.session_id ?? null, row.host ?? null, row.created_at, row.updated_at, row.closed_at ?? null, row.created_by_human ?? 0,
+    );
+    const insertTag = db.prepare("INSERT OR IGNORE INTO tags (project_id, item_id, tag) VALUES (?, ?, ?)");
+    for (const tag of entry.snapshot.tags) insertTag.run(key.projectId, key.id, tag);
+    const insertNote = db.prepare("INSERT INTO notes (project_id, item_id, seq, status, body, created_at) VALUES (?, ?, ?, ?, ?, ?)");
+    for (const note of entry.snapshot.notes) insertNote.run(key.projectId, key.id, note.seq, note.status, note.body, note.created_at);
+    // Queued operations were discarded with the item; keep the link and its sequence, but no stale lease.
+    const insertLink = db.prepare(`INSERT INTO links (project_id, item_id, provider, destination, state, attempt, external_id, url, error, error_kind, claimed_at, created_at, synced_at, next_op_seq, drain_owner, drain_until, labels)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)`);
+    for (const link of entry.snapshot.links) insertLink.run(key.projectId, key.id, link.provider, link.destination, link.state, link.attempt, link.external_id, link.url, link.error, link.error_kind, link.claimed_at, link.created_at, link.synced_at, link.next_op_seq, link.labels);
+    db.prepare("DELETE FROM trash WHERE project_id = ? AND item_id = ?").run(key.projectId, key.id);
+    return requireItem(db, key);
+  });
+}
+
+/** Permanently removes one trashed item. */
+export function purgeItem(db: DatabaseSync, key: ItemKey): TrashedItem {
+  return transaction(db, () => {
+    const entry = readTrash(db, key);
+    if (!entry) throw new Error(`No trashed item #${key.id} in project ${key.projectId}.`);
+    db.prepare("DELETE FROM trash WHERE project_id = ? AND item_id = ?").run(key.projectId, key.id);
+    return trashedItem(entry, key);
+  });
+}
+
+/** Empties the trash for one project (or every project) and returns how many items it removed. */
+export function purgeTrash(db: DatabaseSync, project?: string): number {
+  return transaction(db, () => {
+    const result = project === undefined
+      ? db.prepare("DELETE FROM trash").run()
+      : db.prepare("DELETE FROM trash WHERE project_id IN (SELECT id FROM projects WHERE key = ?)").run(project);
+    return Number(result.changes);
   });
 }
 
@@ -1379,6 +1481,20 @@ function formatLinkDetails(links: Link[]): string[] {
     ...(link.queued || link.attention ? [`          ${link.queued} queued, ${link.attention} need attention`] : []),
     ...(link.error && link.state !== "open" && link.state !== "closed" ? [`          ${link.error}`] : []),
   ]);
+}
+
+/** A trashed item as a list row, with its deletion time in the trailing detail slot. */
+export function formatTrashLine(entry: TrashedItem, options: FormatOptions = {}): string {
+  const deleted = `(deleted ${entry.deletedAt.slice(0, 16).replace("T", " ")})`;
+  return `${formatItemLine(entry, options)}  ${paint(deleted, options.color, "dim")}`;
+}
+
+/** Full detail for a trashed item, noting where it is and how to bring it back. */
+export function formatTrashedDetail(entry: TrashedItem): string {
+  const lines = formatItemDetail(entry).split("\n");
+  const at = lines.findIndex((line) => line.startsWith("status:"));
+  lines.splice(at >= 0 ? at + 1 : 1, 0, `trashed:  ${entry.deletedAt.slice(0, 16).replace("T", " ")} (tdo restore ${entry.id})`);
+  return lines.join("\n");
 }
 
 export function formatNote(note: Note): string {

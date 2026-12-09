@@ -27,6 +27,8 @@ import {
   byPriority,
   formatItemList,
   formatMarkdown,
+  formatTrashLine,
+  formatTrashedDetail,
   DEFAULT_PER_PROJECT,
   DEFAULT_LIST_LIMIT,
   LIST_TRUNCATED,
@@ -49,6 +51,7 @@ import {
   type Project,
   type Status,
   type StatusFilter,
+  type TrashedItem,
 } from "./core.ts";
 
 const USAGE = `tdo — per-project backlog for things to fix later
@@ -70,7 +73,11 @@ usage:
                             no flags: edit title and body in $EDITOR
   tdo start|done|drop|reopen [id...] [-m NOTE]
   tdo note [id] <text...>   add a note without changing status
-  tdo rm [id]
+  tdo rm [id] [--purge]     move an item to the trash (recover it with tdo restore);
+                            --purge permanently deletes it, or with no id empties
+                            this project's trash (-a: every project)
+  tdo trash [-a]            list trashed items
+  tdo restore [id]          put a trashed item back
   tdo push [id...] [--attach URL | --force | --detach]
                             file items as GitHub issues (see tdo tracker)
   tdo sync [--retry]        drain saved tracker operations for this project
@@ -159,6 +166,7 @@ const OPTIONS = {
   attach: { type: "string" },
   force: { type: "boolean" },
   detach: { type: "boolean" },
+  purge: { type: "boolean" },
   yes: { type: "boolean", short: "y" },
   help: { type: "boolean", short: "h" },
 } as const;
@@ -451,6 +459,8 @@ export function run(argv: string[], io: Io): number {
   const find = (value: string | undefined) => db.call("findItem", requireRef(value), project().key);
   const color = !json && !!io.color;
   const all = !!values.all;
+  /** This tdo invocation, for fzf preview commands. */
+  const self = [process.execPath, ...process.execArgv, process.argv[1] ?? "tdo", "--db", dbPath, "--project", project().key].map(shellQuote).join(" ");
 
   /** Items named on the command line, or picked with fzf when there are none. */
   const targets = (refs: string[] = args): Item[] => {
@@ -460,7 +470,6 @@ export function run(argv: string[], io: Io): number {
     const status = parseStatusFilter(values.status ?? pickerDefaultStatus(command, values));
     const items = db.call("listItems", { project: all ? undefined : project().key, status, limit: 0 }).sort((a, b) => (all ? a.project.localeCompare(b.project) : 0) || byStatusThenPriority(a, b));
     if (!items.length) throw new Error(`nothing to pick from${all ? "" : ` in ${project().key}`}.`);
-    const self = [process.execPath, ...process.execArgv, process.argv[1] ?? "tdo", "--db", dbPath, "--project", project().key].map(shellQuote).join(" ");
     const lines = items.map((item) => `${item.project}#${item.id}\t${formatItemLine(item, { showProject: all, color: true, issueIds: issueIdsFor(config, item.project) })}`);
     const multi = MULTI_COMMANDS.has(command);
     const header = `tdo ${command}${all ? " (all projects)" : ` · ${project().key}`}${multi ? " · tab to mark several" : ""}`;
@@ -472,6 +481,19 @@ export function run(argv: string[], io: Io): number {
     const picked = targets(refs);
     if (picked.length > 1) throw new UsageError(`tdo ${command} takes one item.`);
     return picked[0]!;
+  };
+  const findTrashed = (ref: string): TrashedItem => db.call("findTrashItem", requireRef(ref), project().key);
+  /** Trashed items named on the command line, or picked with fzf when there are none. */
+  const trashTargets = (refs: string[] = args): TrashedItem[] => {
+    if (refs.length) return refs.map(findTrashed);
+    const pick = io.pick ?? fzfPick(io.env);
+    if (!pick) throw new UsageError(`tdo ${command} needs an item id (or install fzf and run it in a terminal to pick one).`);
+    const entries = db.call("listTrash", all ? undefined : project().key);
+    if (!entries.length) throw new Error(`trash is empty${all ? "" : ` in ${project().key}`}.`);
+    const lines = entries.map((entry) => `${entry.project}#${entry.id}\t${formatTrashLine(entry, { showProject: all, color: true })}`);
+    const picked = pick(lines, { multi: false, header: `tdo ${command} · trashed items${all ? " (all projects)" : ` · ${project().key}`}`, preview: `${self} show {1}` });
+    if (!picked.length) throw new Cancelled();
+    return picked.map(findTrashed);
   };
   // Resolved lazily, inside the command's error handling, and only by commands that need it.
   let cached: TrackerResolution | undefined;
@@ -645,6 +667,20 @@ export function run(argv: string[], io: Io): number {
         return 0;
       }
       case "show": {
+        if (args.length) {
+          try {
+            const item = one();
+            emit(item, formatItemDetail(item));
+            return 0;
+          } catch (error) {
+            // A trashed item still answers by id, explaining where it went and how to restore it.
+            let trashed: TrashedItem | undefined;
+            try { trashed = findTrashed(args[0]!); } catch { /* not in the trash either: report the original error */ }
+            if (!trashed) throw error;
+            emit(trashed, formatTrashedDetail(trashed));
+            return 0;
+          }
+        }
         const item = one();
         emit(item, formatItemDetail(item));
         return 0;
@@ -725,8 +761,38 @@ export function run(argv: string[], io: Io): number {
       case "push":
         return pushCommand(db, { targets, find, args, values, json, emit, warn, io, tracker: tracker(), projectKey: project().key });
       case "rm": {
+        if (values.purge) {
+          if (!args.length) {
+            const scope = all ? undefined : project().key;
+            const entries = db.call("listTrash", scope);
+            if (!entries.length) {
+              emit({ purged: 0 }, "trash is already empty.");
+              return 0;
+            }
+            const ask = io.confirm ?? ttyConfirm;
+            if (ask && ask(`permanently delete ${entries.length} trashed item${entries.length === 1 ? "" : "s"}${all ? " from every project" : ` in ${project().key}`}?`) === false) throw new Cancelled();
+            const purged = db.call("purgeTrash", scope);
+            emit({ purged }, `purged ${purged} item${purged === 1 ? "" : "s"} from the trash.`);
+            return 0;
+          }
+          const purged = args.map((ref) => db.call("purgeItem", findTrashed(ref)));
+          emit(purged.length === 1 ? purged[0] : purged, purged.map((entry) => `purged #${entry.id} ${entry.title}`).join("\n"));
+          return 0;
+        }
         const item = deleteWithWarning(db, one(), warn);
-        emit(item, `deleted #${item.id} ${item.title}`);
+        emit(item, `trashed #${item.id} ${item.title} (restore with tdo restore ${item.id})`);
+        return 0;
+      }
+      case "trash": {
+        if (args.length) throw new UsageError("usage: tdo trash [-a]");
+        const entries = db.call("listTrash", all ? undefined : project().key);
+        emit(entries, entries.length ? entries.map((entry) => formatTrashLine(entry, { showProject: all, color })).join("\n") : "(trash is empty)");
+        return 0;
+      }
+      case "restore": {
+        const entry = trashTargets()[0]!;
+        const item = db.call("restoreItem", entry);
+        emit(item, `restored ${formatItemLine(item, { color })}`);
         return 0;
       }
       case "count": {

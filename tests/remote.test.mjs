@@ -88,7 +88,12 @@ test("SSH CLI full CRUD, FTS, metadata, project refs, tags, counts and exports u
   assert.match(h.cli("export", "--md").text, /updated/);
   h.cli("rm", "1");
   assert.equal(h.cli("ls", "--json").json().length, 0);
-  assert.equal(h.cli("db", "check", "--json").json().schema, 4);
+  assert.equal(h.cli("trash", "--json").json().length, 1);
+  assert.equal(h.cli("restore", "1", "--json").json().title, "updated");
+  h.cli("rm", "1");
+  assert.match(h.cli("rm", "--purge").text, /purged 1 item/);
+  assert.equal(h.cli("trash", "--json").json().length, 0);
+  assert.equal(h.cli("db", "check", "--json").json().schema, 5);
   const args = JSON.parse(fs.readFileSync(h.log, "utf8").split("\n")[0]);
   assert.deepEqual(args, ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ConnectionAttempts=1", "-p", "2222", "-l", "alice", "--", "test-alias", "tdo internal-rpc"]);
   assert.ok(!args.join(" ").includes(h.db));
@@ -378,7 +383,7 @@ test("remote older schema requires explicit migration and backup stays on server
   assert.ok(fs.existsSync(migrated.backup));
   assert.ok(migrated.backup.startsWith(h.db));
   assert.equal(h.cli("ls", "--json").json()[0].id, 1);
-  assert.equal(h.cli("migrate", "--json").json().from, 4);
+  assert.equal(h.cli("migrate", "--json").json().from, 5);
 });
 
 test("local operation store retains an in-memory database across calls", () => {
