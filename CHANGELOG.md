@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/sfrieds3/tdo/compare/v0.11.1...v0.12.0) (2026-12-09)
+
+
+### Features
+
+* pull GitHub issues into tdo ([#76](https://github.com/sfrieds3/tdo/issues/76)) ([f832a07](https://github.com/sfrieds3/tdo/commit/f832a073518bda936aee6248b70ef51c6acdbb7a))
+
 ## [0.11.1](https://github.com/sfrieds3/tdo/compare/v0.11.0...v0.11.1) (2026-12-02)
 
 
