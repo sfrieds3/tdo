@@ -788,7 +788,24 @@ export function run(argv: string[], io: Io): number {
         return 0;
       }
       case "edit": {
-        const target = one();
+        const selected = targets();
+        if (selected.length > 1) {
+          const unsupported = [
+            values.title !== undefined ? "--title" : undefined,
+            values.body !== undefined ? "-b/--body" : undefined,
+            values.file !== undefined ? "-f/--file" : undefined,
+            values.due !== undefined ? "--due" : undefined,
+          ].filter((name): name is string => !!name);
+          if (unsupported.length) throw new UsageError(`tdo edit with several ids only supports -p/--priority and -t/--tags (not ${unsupported.join(", ")}).`);
+          if (values.priority === undefined && values.tags === undefined) throw new UsageError("tdo edit with several ids needs -p/--priority or -t/--tags; the editor edits one item at a time.");
+          const tags = tagEdits(values.tags);
+          const priority = values.priority ? requirePriority(values.priority) : undefined;
+          const items = selected.map((target) => db.call("updateItem", target, { priority, addTags: tags.add, removeTags: tags.remove }, intentFor(target.project)));
+          emit(items, items.map((item) => `updated ${formatItemLine(item)}`).join("\n"));
+          afterMutation(items);
+          return 0;
+        }
+        const target = selected[0]!;
         const flagged = [values.title, values.priority, values.body, values.file, values.tags, values.due].some((value) => value !== undefined);
         if (!flagged) {
           const edit = io.edit ?? editorEdit(io.env);
