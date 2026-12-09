@@ -118,6 +118,22 @@ test("edit with several ids only accepts priority and tag changes", () => {
   assert.throws(() => tdo("edit", "1", "2"), /needs -p\/--priority or -t\/--tags/);
   assert.deepEqual(tdo("ls", "--json").json().map((item) => item.title), ["one", "two"]);
 });
+test("tags --rename renames in scope and keeps the listing without it", () => {
+  const tdo = harness();
+  tdo("add", "one", "-t", "old");
+  tdo("add", "two", "-t", "old,new");
+  tdo("add", "other", "-t", "old", "--project", "github.com/example/gadgets");
+  assert.equal(tdo("tags").out, "   2  #old\n   1  #new");
+
+  assert.deepEqual(tdo("tags", "--rename", "OLD", "New", "--json").json(), { from: "old", to: "new", items: 2 });
+  assert.equal(tdo("tags").out, "   2  #new");
+  assert.deepEqual(tdo("show", "2", "--json").json().tags, ["new"], "merged without duplicates");
+
+  assert.deepEqual(tdo("tags", "--rename", "old", "fresh", "--project", "github.com/example/gadgets", "--json").json(), { from: "old", to: "fresh", items: 1 });
+  assert.equal(tdo("tags", "--rename", "old", "fresh", "-a").out, "renamed #old -> #fresh on 0 items");
+  assert.throws(() => tdo("tags", "--rename", "old"), /usage: tdo tags --rename OLD NEW/);
+  assert.throws(() => tdo("tags", "stray"), /usage: tdo tags/);
+});
 
 test("ids are per project; other projects are reached by name or key", () => {
   const tdo = harness();

@@ -50,6 +50,7 @@ const operations = {
   countLinks: core.countLinks,
   countActive: core.countActive,
   listTags: core.listTags,
+  renameTag: core.renameTag,
   listProjects: core.listProjects,
 };
 type Tail<T extends unknown[]> = T extends [unknown, ...infer R] ? R : never;
@@ -157,7 +158,7 @@ const validators: Record<Operation, Validator[]> = {
   findTrashItem: [string, string], listTrash: [optional(string)], restoreItem: [key], purgeItem: [key], purgeTrash: [optional(string)], prunableItems: [string, optional(string)], pruneItems: [pruneOptions],
   getLink: [key, string], claimLinkCreate: [key, string, string, oneOf(["create", "force"])], finishLinkCreate: [key, string, string, outcome, optional(boolean)],
   expireStaleClaims: [string], attachLink: [key, string, string, string, string], detachLink: [key, string], listLinkedIssueIds: [string, string], importIssue: [importIssue], applyInbound: [key, string, inboundPatch], countLinks: [string],
-  listTags: [optional(string)], listProjects: [], check: [], migrate: [optional(boolean)],
+  listTags: [optional(string)], renameTag: [string, string, optional(string)], listProjects: [], check: [], migrate: [optional(boolean)],
 };
 function validateCall(operation: unknown, args: unknown): asserts operation is Operation {
   if (typeof operation !== "string" || !Object.hasOwn(validators, operation) || !Array.isArray(args)) throw new Error("invalid RPC operation.");
@@ -204,6 +205,7 @@ const resultValidators: Record<Operation, Validator> = {
   attachLink: link, detachLink: nullable(link), listLinkedIssueIds: array(string), importIssue: item, applyInbound: item, countLinks: linkCounts,
   countActive: object({ total: number, doing: number, urgent: number, high: number, normal: number, low: number }),
   listTags: array(object({ tag: string, count: number })),
+  renameTag: object({ from: string, to: string, items: number }),
   listProjects: array(object({ key: string, name: string, active: number, total: number })),
   check: object({ schema: number, compatible: boolean }),
   migrate: object({ from: number, to: number, backup: optional(string), dryRun: optional(boolean), notesMoved: optional(number), changes: array(object({ project: string, from: integer, to: integer, title: string })) }),

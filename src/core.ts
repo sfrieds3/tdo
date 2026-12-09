@@ -1514,6 +1514,38 @@ export function listTags(db: DatabaseSync, project?: string): { tag: string; cou
   return rows.map((row) => ({ tag: row.tag, count: Number(row.n) }));
 }
 
+/**
+ * Renames a tag on every item carrying it in `project` (all projects when omitted), closed items included.
+ * When an item already has the new tag the old row is dropped, so counts merge and no duplicates remain.
+ */
+export function renameTag(db: DatabaseSync, oldTag: string, newTag: string, project?: string): { from: string; to: string; items: number } {
+  const from = normalizeTag(oldTag);
+  const to = normalizeTag(newTag);
+  if (!from) throw new Error("old tag must not be empty.");
+  if (!to) throw new Error("new tag must not be empty.");
+  if (from === to) return { from, to, items: 0 };
+  return transaction(db, () => {
+    const rows = db.prepare(`SELECT t.project_id AS project_id, t.item_id AS item_id,
+        EXISTS (SELECT 1 FROM tags n WHERE n.project_id = t.project_id AND n.item_id = t.item_id AND n.tag = ?) AS has_new
+      FROM tags t JOIN items i ON i.project_id = t.project_id AND i.id = t.item_id JOIN projects p ON p.id = t.project_id
+      WHERE t.tag = ?${project !== undefined ? " AND p.key = ?" : ""} ORDER BY t.project_id, t.item_id`)
+      .all(to, from, ...(project !== undefined ? [project] : [])) as { project_id: string; item_id: number; has_new: number }[];
+    const remove = db.prepare("DELETE FROM tags WHERE project_id = ? AND item_id = ? AND tag = ?");
+    const rename = db.prepare("UPDATE tags SET tag = ? WHERE project_id = ? AND item_id = ? AND tag = ?");
+    const touch = db.prepare("UPDATE items SET updated_at = ? WHERE project_id = ? AND id = ?");
+    const timestamp = now();
+    for (const row of rows) {
+      const key = { projectId: row.project_id, id: Number(row.item_id) };
+      if (row.has_new) remove.run(row.project_id, row.item_id, from);
+      else rename.run(to, row.project_id, row.item_id, from);
+      touch.run(timestamp, row.project_id, row.item_id);
+      // A tag edit on a filed item is a label update, like tdo edit.
+      enqueueLinked(db, key, "update");
+    }
+    return { from, to, items: rows.length };
+  });
+}
+
 export function listProjects(db: DatabaseSync): { key: string; name: string; active: number; total: number }[] {
   const rows = db.prepare(`SELECT p.key AS key, p.display_name AS name,
       sum(CASE WHEN i.status IN ('open', 'doing') THEN 1 ELSE 0 END) AS active, count(i.id) AS total
