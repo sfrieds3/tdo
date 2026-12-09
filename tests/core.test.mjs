@@ -313,6 +313,67 @@ test("purging removes trashed items for good, by item or by project", () => {
   db.close();
 });
 
+test("parseBeforeDate accepts calendar dates, relative spans, and defaults to 90 days", () => {
+  const reference = new Date("2026-05-10T12:00:00.000Z");
+  assert.equal(tdo.parseBeforeDate(undefined, reference), new Date(reference.getTime() - 90 * 86400000).toISOString());
+  assert.equal(tdo.parseBeforeDate("30d", reference), new Date(reference.getTime() - 30 * 86400000).toISOString());
+  assert.equal(tdo.parseBeforeDate("2w", reference), new Date(reference.getTime() - 14 * 86400000).toISOString());
+  assert.equal(tdo.parseBeforeDate("2026-01-02", reference), "2026-01-02T00:00:00.000Z");
+  assert.throws(() => tdo.parseBeforeDate("2026-02-31", reference), /invalid date/);
+  assert.throws(() => tdo.parseBeforeDate("yesterday", reference), /invalid date/);
+});
+
+test("prune archives only closed items before the cutoff", () => {
+  const db = tdo.openDb(":memory:");
+  const project = "github.com/example/widgets";
+  const oldDone = tdo.addItem(db, { project, title: "old done", tags: ["ci"] });
+  const oldDropped = tdo.addItem(db, { project, title: "old dropped" });
+  const recent = tdo.addItem(db, { project, title: "recently done" });
+  const open = tdo.addItem(db, { project, title: "still open" });
+  const doing = tdo.addItem(db, { project, title: "in progress" });
+  tdo.setStatus(db, oldDone, "done", "fixed long ago");
+  tdo.setStatus(db, oldDropped, "dropped");
+  tdo.setStatus(db, recent, "done");
+  tdo.setStatus(db, doing, "doing");
+  const cutoff = "2025-01-01T00:00:00.000Z";
+  db.prepare("UPDATE items SET closed_at = ? WHERE project_id = ? AND id IN (?, ?)").run("2020-01-01T00:00:00.000Z", oldDone.projectId, oldDone.id, oldDropped.id);
+  db.prepare("UPDATE items SET closed_at = ? WHERE project_id = ? AND id = ?").run("2030-01-01T00:00:00.000Z", recent.projectId, recent.id);
+
+  const preview = tdo.pruneItems(db, { before: cutoff, project, dryRun: true });
+  assert.equal(preview.matched, 2);
+  assert.equal(preview.pruned, 0);
+  assert.deepEqual(tdo.listTrash(db, project), []);
+  assert.ok(tdo.getItem(db, oldDone));
+
+  const result = tdo.pruneItems(db, { before: cutoff, project });
+  assert.equal(result.matched, 2);
+  assert.equal(result.pruned, 2);
+  assert.deepEqual(result.items.map((item) => item.id).sort((a, b) => a - b), [oldDone.id, oldDropped.id].sort((a, b) => a - b));
+  assert.equal(tdo.getItem(db, oldDone), undefined);
+  const trashed = tdo.findTrash(db, String(oldDone.id), project);
+  assert.equal(trashed.title, "old done");
+  assert.deepEqual(trashed.tags, ["ci"]);
+  assert.deepEqual(trashed.notes.map((note) => note.body), ["fixed long ago"]);
+  assert.ok(tdo.getItem(db, recent), "a closed item newer than the cutoff stays");
+  assert.ok(tdo.getItem(db, open), "open items never match");
+  assert.ok(tdo.getItem(db, doing), "doing items never match");
+  assert.equal(tdo.pruneItems(db, { before: cutoff, project }).matched, 0);
+  db.close();
+});
+
+test("prune --purge deletes permanently instead of filling the trash", () => {
+  const db = tdo.openDb(":memory:");
+  const project = "github.com/example/widgets";
+  const item = tdo.addItem(db, { project, title: "gone for good" });
+  tdo.setStatus(db, item, "done");
+  db.prepare("UPDATE items SET closed_at = ? WHERE project_id = ? AND id = ?").run("2020-01-01T00:00:00.000Z", item.projectId, item.id);
+  const result = tdo.pruneItems(db, { before: "2025-01-01T00:00:00.000Z", project, purge: true });
+  assert.equal(result.pruned, 1);
+  assert.deepEqual(tdo.listTrash(db, project), []);
+  assert.deepEqual(tdo.listItems(db, { project, status: "all", limit: 0 }), []);
+  db.close();
+});
+
 test("v4 databases gain an empty trash table", () => {
   const db = tdo.openDb(":memory:");
   db.exec("DROP TABLE trash; PRAGMA user_version = 4;");

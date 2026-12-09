@@ -31,7 +31,7 @@ It ships with an [agent skill](skills/tdo/SKILL.md), so Claude Code, Codex, Pi, 
 - **Priorities and tags.** `urgent`, `high`, `normal`, `low`, plus free-form tags. Inline shorthand — `!high #ci` — works anywhere you type a title.
 - **Context that survives.** Each item can carry a body (the why, a repro), a `path:line`, and records where it came from: CLI, you in Pi, or the agent, with the session and host.
 - **Search.** Full-text search over titles, bodies, and notes, plus filters by tag, priority, and status.
-- **Deletes are recoverable.** `tdo rm` moves an item to the trash; `tdo trash` lists it, and `tdo restore` puts it back with its notes, tags, and issue links. `tdo rm --purge` empties the trash for good.
+- **Deletes are recoverable.** `tdo rm` moves an item to the trash; `tdo trash` lists it, and `tdo restore` puts it back with its notes, tags, and issue links. `tdo prune` archives old closed items the same way, and `tdo rm --purge` empties the trash for good.
 - **File GitHub issues when you're ready.** Explicitly push an item using your local `gh` credentials, then sync its edits, notes, and lifecycle with a durable queue and per-user approval for repository-provided tracker settings.
 - **Works with any agent.** One skill teaches agents when to park, how to write an item a future session can act on, and to ask before logging what they found themselves. Every command takes `--json`, and items record which agent added them.
 - **Just SQLite, local or over SSH.** One file under `$XDG_DATA_HOME`, built-in `node:sqlite`, zero runtime dependencies. Keep it on one host and access it with your existing SSH config and agent.
@@ -137,6 +137,7 @@ Use `@v0.2.3` to pin an exact release, or a local path (`"~/code/tdo"`) while ha
 | `tdo rm [id] [--purge]` | Move an item to the trash (recoverable with `tdo restore`). `--purge` permanently deletes it, or with no id empties this project's trash (`-a`: every project). |
 | `tdo trash [-a]` | List trashed items, newest first, with their deletion time. |
 | `tdo restore [id]` | Put a trashed item back, with its tags, notes, and issue links. |
+| `tdo prune [--before DATE] [--project KEY] [--dry-run] [--purge] [--backup FILE]` | Archive done/dropped items closed before `DATE` (default: 90 days ago; `YYYY-MM-DD` or a relative span such as `30d`) into the trash, printing a JSON backup first. `--backup FILE` writes the backup to a file, `--dry-run` only reports, and `--purge` deletes permanently. Open and doing items never match. |
 | `tdo pick [-a] [-s STATUS]` | Pick items with fzf and print their refs, for scripting: `tdo done $(tdo pick)`. |
 | `tdo work` | [Pick an active item in Rex](#start-work-in-rex) and open a new worktree tab, optionally with Pi. |
 | `tdo count` | One-line summary, e.g. `4 open (1 urgent, 1 high)`. |
@@ -160,6 +161,21 @@ Global options: `--db TARGET` for a one-off local or SSH database override, `--j
 `-p` on `ls` means "this priority or more urgent", so `tdo ls -p high` shows urgent and high items. Priorities accept prefixes (`-p u`).
 
 `tdo ls --sort KEY` orders by `priority`, `created`, `updated`, `status` (doing, open, done, dropped), or `id`, and `--reverse` flips that order: `tdo ls --sort created --reverse -n 10` shows the ten newest items. Without `--sort`, `--reverse` inverts the default listing order. Sorting happens before the row limit, so the cap keeps the first rows of the requested order; without either flag the default order is unchanged. `-a` applies the same order within each project group.
+
+### Pruning old items
+
+Done and dropped items pile up in lists, search, and exports. `tdo prune` selects only `done` or `dropped` items whose close time is before a cutoff, prints a JSON backup of them, and then moves them into the trash, where `tdo restore` can still bring one back:
+
+```sh
+tdo prune                          # closed more than 90 days ago, in this project
+tdo prune --before 30d             # a relative span (d for days, w for weeks)
+tdo prune --before 2026-01-01       # or an explicit date (midnight UTC)
+tdo prune --dry-run                # show what would go, change nothing
+tdo prune --backup old.json        # write the backup before removing anything
+tdo prune --purge                  # delete permanently instead of using the trash
+```
+
+Open and doing items are never pruned, even if their timestamps are old. `--project KEY` targets another project, `-a` spans every project, and `--json` returns one document with the backup (`items`) plus `matched` and `pruned` counts. A dry run reports the same selection with `pruned: 0`.
 
 ### Notes
 
@@ -391,11 +407,11 @@ The result then goes through `aliases` in the [config file](#configuration), so 
 
 The database lives at `$XDG_DATA_HOME/tdo/tdo.db` — `~/.local/share/tdo/tdo.db` by default, on macOS too. Set `db` in the config file or `TDO_DB` to put it elsewhere. It is plain SQLite in WAL mode, so `sqlite3 ~/.local/share/tdo/tdo.db` works for ad-hoc queries.
 
-Schema: `projects` has a UUID `id` and the project `key`; `items` is keyed by `(project_id, id)`, where `id` is the per-project number; `tags`, `notes`, and `links` reference that pair. Full-text search lives in `items_fts`, kept in sync by triggers and covering notes as well as titles and bodies. Schema v3 includes `link_ops`, which stores the durable lifecycle queue; item edits, notes, and status transitions enqueue operations atomically with the local change. Schema v4 adds `links.labels`, the labels tdo applied to each issue. Schema v5 adds `trash`: `tdo rm` saves the item's row, tags, notes, and links there as JSON (keyed by `(project_id, item_id)`) and removes it from `items`, so nothing is destroyed until you purge it. Queued tracker operations are discarded with the item, so `tdo restore` brings back the link but not its pending operations.
+Schema: `projects` has a UUID `id` and the project `key`; `items` is keyed by `(project_id, id)`, where `id` is the per-project number; `tags`, `notes`, and `links` reference that pair. Full-text search lives in `items_fts`, kept in sync by triggers and covering notes as well as titles and bodies. Schema v3 includes `link_ops`, which stores the durable lifecycle queue; item edits, notes, and status transitions enqueue operations atomically with the local change. Schema v4 adds `links.labels`, the labels tdo applied to each issue. Schema v5 adds `trash`: `tdo rm` saves the item's row, tags, notes, and links there as JSON (keyed by `(project_id, item_id)`) and removes it from `items`, so nothing is destroyed until you purge it. Queued tracker operations are discarded with the item, so `tdo restore` brings back the link but not its pending operations. `tdo prune` uses the same trash table for old done/dropped items; `--purge` deletes them without saving a trash entry.
 
 ### Upgrading for notes and GitHub issues
 
-**Compatibility break:** this release uses schema v5 and SSH RPC v8. Update tdo on both the caller and database host to the same release before using an SSH database. Old helpers fail the protocol check; after updating the helper, an existing older remote database still requires an explicit `tdo migrate`. Local databases upgrade automatically on open, with a backup; use the commands below to preview first:
+**Compatibility break:** this release uses schema v5 and SSH RPC v9. Update tdo on both the caller and database host to the same release before using an SSH database. Old helpers fail the protocol check; after updating the helper, an existing older remote database still requires an explicit `tdo migrate`. Local databases upgrade automatically on open, with a backup; use the commands below to preview first:
 
 ```sh
 tdo migrate --dry-run
@@ -422,7 +438,7 @@ Items are renumbered per project in their original order, so the oldest item in 
 
 ### SSH remote database
 
-Install a compatible version of `tdo` and Node 22.18+ on the server. The remote noninteractive shell must find `tdo` on `PATH`; use the same tdo release on both ends. Unlimited list/export support was introduced in RPC protocol v2, structured notes and issue filing in v3, lifecycle queues in v4, consent-aware automatic filing in v5, tag/label sync in v6, inbound issue pull in v7, and trash operations in v8. This release requires v8: upgrade both ends together. Older helpers are rejected rather than allowed to silently apply the old row ceiling. Configure SSH keys/agent, host keys, and any jump hosts with your normal SSH setup first. No daemon, database file synchronization, or network-mounted SQLite file is needed.
+Install a compatible version of `tdo` and Node 22.18+ on the server. The remote noninteractive shell must find `tdo` on `PATH`; use the same tdo release on both ends. Unlimited list/export support was introduced in RPC protocol v2, structured notes and issue filing in v3, lifecycle queues in v4, consent-aware automatic filing in v5, tag/label sync in v6, inbound issue pull in v7, trash operations in v8, and pruning in v9. This release requires v9: upgrade both ends together. Older helpers are rejected rather than allowed to silently apply the old row ceiling. Configure SSH keys/agent, host keys, and any jump hosts with your normal SSH setup first. No daemon, database file synchronization, or network-mounted SQLite file is needed.
 
 ```sh
 tdo db use 'ssh://you@backlog-host/home/you/.local/share/tdo/tdo.db'
