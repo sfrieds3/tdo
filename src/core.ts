@@ -1457,6 +1457,56 @@ export function pruneItems(db: DatabaseSync, options: PruneOptions): PruneResult
     };
   });
 }
+export type MergeResult = {
+  keeper: Item;
+  /** Ids of the folded-away items, in the order given. */
+  merged: number[];
+  /** Links that could not be moved; the external issues themselves are untouched. */
+  warnings: string[];
+};
+
+/**
+ * Folds duplicate items into one: moves a filed link when the keeper has none for that provider,
+ * copies every note and tag onto the keeper, then deletes the duplicates. Items must share a project.
+ * Each step is an ordinary item mutation, so a failure part-way leaves the completed steps in place.
+ */
+export function mergeItems(db: DatabaseSync, keeperKey: ItemKey, duplicateKeys: ItemKey[]): MergeResult {
+  const keeper = requireItem(db, keeperKey);
+  if (!duplicateKeys.length) throw new Error("merge needs at least one duplicate item.");
+  const seen = new Set([keeper.id]);
+  const duplicates: Item[] = [];
+  for (const key of duplicateKeys) {
+    const duplicate = requireItem(db, key);
+    if (duplicate.projectId !== keeper.projectId) throw new Error(`#${duplicate.id} belongs to ${duplicate.project}, not ${keeper.project}.`);
+    if (seen.has(duplicate.id)) throw new Error(`#${duplicate.id} is listed more than once.`);
+    seen.add(duplicate.id);
+    duplicates.push(duplicate);
+  }
+  const warnings: string[] = [];
+  for (const duplicate of duplicates) {
+    // Move the link first, so the merged notes and tags queue updates against the keeper's issue.
+    for (const link of duplicate.links) {
+      const label = link.url ?? `${link.provider} link (${link.state})`;
+      const existing = getLink(db, keeper, link.provider);
+      if (existing) {
+        warnings.push(`#${duplicate.id}: ${label} was not moved; keeper #${keeper.id} already has a ${link.provider} link${existing.url ? ` (${existing.url})` : ` (${existing.state})`}. The issue itself is left unchanged.`);
+      } else if (!link.externalId || !link.url || (link.state !== "open" && link.state !== "closed")) {
+        warnings.push(`#${duplicate.id}: ${label} was not moved; only a filed ${link.provider} issue can be re-pointed.`);
+      } else {
+        try {
+          detachLink(db, duplicate, link.provider);
+          attachLink(db, keeper, link.provider, link.destination, link.externalId, link.url);
+        } catch (error) {
+          warnings.push(`#${duplicate.id}: could not move ${label}: ${(error as Error).message}`);
+        }
+      }
+    }
+    for (const note of duplicate.notes) addNote(db, keeper, note.body);
+    updateItem(db, keeper, { addTags: duplicate.tags });
+    deleteItem(db, duplicate);
+  }
+  return { keeper: requireItem(db, keeper), merged: duplicates.map((duplicate) => duplicate.id), warnings };
+}
 
 /** Turns free text into a safe FTS5 prefix query: every word must match. */
 export function ftsQuery(text: string): string | undefined {

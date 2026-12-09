@@ -91,6 +91,9 @@ usage:
                             no flags: edit title and body in $EDITOR; -b - reads stdin
   tdo start|done|drop|reopen [id...] [-m NOTE]
   tdo note [id] <text...>   add a note without changing status
+  tdo merge <keeper> <dup...>
+                            fold duplicates into the keeper: move their notes, tags, and
+                            GitHub link (only when the keeper has none), then delete them
   tdo rm [id] [--purge]     move an item to the trash (recover it with tdo restore);
                             --purge permanently deletes it, or with no id empties
                             this project's trash (-a: every project)
@@ -861,6 +864,14 @@ export function run(argv: string[], io: Io): number {
         const item = db.call("addNote", target, text);
         emit(item, `noted ${formatItemLine(item, { color })}`);
         afterMutation([item]);
+        return 0;
+      }
+      case "merge": {
+        if (args.length < 2) throw new UsageError("tdo merge needs a keeper and at least one duplicate: tdo merge <keeper> <dup...>");
+        const [keeperRef, ...duplicateRefs] = args;
+        const result = db.call("mergeItems", find(keeperRef), duplicateRefs.map(find));
+        for (const warning of result.warnings) warn(`tdo: ${warning}`);
+        emit(result.keeper, `merged #${result.merged.join(", #")} into ${formatItemLine(result.keeper, { color })}`);
         return 0;
       }
       case "sync": {

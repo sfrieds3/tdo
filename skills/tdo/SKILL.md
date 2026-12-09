@@ -23,7 +23,7 @@ Before every `tdo add`, review the project's active items for one that already c
 2. Judge semantic similarity yourself from titles, bodies, tags, and file refs. Related-but-different work (same file, different bug) is not a duplicate.
 3. **No likely duplicate:** proceed as normal; don't ask an extra question or mention the check.
 4. **Likely duplicate:** don't add yet. Show the matching items (id, title, status) and ask whether the user still wants a separate item, offering to update the existing one instead (`tdo note <id> "..."` or `tdo edit <id> ...`), e.g. *"#7 `Login test flakes when token refresh races` looks like the same thing. Add a note to #7 instead, or create a separate item?"*
-5. Do what the user chooses. Never merge, drop, or discard either request on your own, and don't close the existing item.
+5. Do what the user chooses. Never merge, drop, or discard either request on your own, and don't close the existing item. When duplicates already exist and the user asks to combine them, `tdo merge <keeper> <dup...>` moves the duplicates' notes and tags onto the keeper, re-points a GitHub link only when the keeper has none, and deletes the duplicates.
 
 Closed items (done/dropped) don't block adding; if one clearly matches, you may mention it (`tdo ls -s closed -q ... --json`) so the user can choose `tdo reopen <id>` instead.
 

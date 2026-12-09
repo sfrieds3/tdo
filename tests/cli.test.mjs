@@ -794,3 +794,22 @@ test("import reads a piped stdin payload", (t) => {
   assert.equal(JSON.parse(listed.stdout)[0].title, "piped");
   assert.equal(JSON.parse(listed.stdout)[0].status, "doing");
 });
+
+test("merge folds duplicates into the keeper and prints it", () => {
+  const tdo = harness();
+  tdo("add", "keeper", "-t", "keep");
+  tdo("add", "duplicate", "-t", "extra");
+  tdo("note", "1", "on the keeper");
+  tdo("note", "2", "from the duplicate");
+
+  const merged = tdo("merge", "1", "2", "--json").json();
+  assert.equal(merged.id, 1);
+  assert.deepEqual(merged.tags, ["extra", "keep"]);
+  assert.deepEqual(merged.notes.map((note) => note.body), ["on the keeper", "from the duplicate"]);
+  assert.match(tdo("show", "2").out, /trashed:/);
+  assert.match(tdo("trash").out, /duplicate/);
+  assert.equal(tdo("ls", "-s", "all", "--json").json().length, 1);
+  assert.throws(() => tdo("merge", "1"), /needs a keeper and at least one duplicate/);
+  tdo("add", "another duplicate");
+  assert.match(tdo("merge", "1", "3").out, /^merged #3 into #1/);
+});
