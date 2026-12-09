@@ -51,6 +51,9 @@ export type StatusFilter = (typeof STATUS_FILTERS)[number];
 /** Identifies an item: its project's UUID plus the per-project number. */
 export type ItemKey = { projectId: string; id: number };
 
+/** A lookup found nothing; callers may fall back to another source such as the trash. */
+export class NotFoundError extends Error {}
+
 /** A note on an item: a status-change note (`done -m`) or a plain one (`tdo note`). Append-only. */
 export type Note = { seq: number; status: Status | null; body: string; createdAt: string };
 
@@ -789,11 +792,6 @@ export function getItemByNumber(db: DatabaseSync, project: string, id: number): 
   return row ? withExtras(db, [row])[0] : undefined;
 }
 
-/**
- * Resolves an item reference: `3` or `#3` in `project`, or `KEY#3` / `NAME#3` in another project
- * (a bare project name must match exactly one project). A linked issue also names its item: `gh#45`
- * in `project`, or the issue URL from anywhere.
- */
 /** Resolves `3`, `#3`, `NAME#3`, or `KEY#3` to a project key and item number. */
 function projectAndNumber(db: DatabaseSync, ref: string, project: string): { key: string; number: number } {
   const match = /^(?:(.+?)#|#)?(\d+)$/.exec(ref.trim());
@@ -811,6 +809,11 @@ function projectAndNumber(db: DatabaseSync, ref: string, project: string): { key
   return { key, number };
 }
 
+/**
+ * Resolves an item reference: `3` or `#3` in `project`, or `KEY#3` / `NAME#3` in another project
+ * (a bare project name must match exactly one project). A linked issue also names its item: `gh#45`
+ * in `project`, or the issue URL from anywhere.
+ */
 export function findItem(db: DatabaseSync, ref: string, project: string): Item {
   const issue = parseIssueRef(ref);
   if (issue) {
@@ -822,7 +825,7 @@ export function findItem(db: DatabaseSync, ref: string, project: string): Item {
   }
   const { key, number } = projectAndNumber(db, ref, project);
   const item = getItemByNumber(db, key, number);
-  if (!item) throw new Error(`No tdo item #${number} in ${key}.`);
+  if (!item) throw new NotFoundError(`No tdo item #${number} in ${key}.`);
   return item;
 }
 
@@ -1240,6 +1243,13 @@ export function restoreItem(db: DatabaseSync, key: ItemKey): Item {
     for (const tag of entry.snapshot.tags) insertTag.run(key.projectId, key.id, tag);
     const insertNote = db.prepare("INSERT INTO notes (project_id, item_id, seq, status, body, created_at) VALUES (?, ?, ?, ?, ?, ?)");
     for (const note of entry.snapshot.notes) insertNote.run(key.projectId, key.id, note.seq, note.status, note.body, note.created_at);
+    // While the item was trashed the same issue may have been linked to another item (for example
+    // by `sync --pull`); two items for one issue would break issue-ref lookup, so refuse.
+    for (const link of entry.snapshot.links) {
+      if (!link.external_id) continue;
+      const other = findIssueItem(db, link.provider, link.destination, link.external_id);
+      if (other) throw new Error(`${link.provider} issue ${link.external_id} is already linked to ${other.project}#${other.id}; refusing to restore #${key.id}. Detach or purge that item first.`);
+    }
     // Queued operations were discarded with the item; keep the link and its sequence, but no stale lease.
     const insertLink = db.prepare(`INSERT INTO links (project_id, item_id, provider, destination, state, attempt, external_id, url, error, error_kind, claimed_at, created_at, synced_at, next_op_seq, drain_owner, drain_until, labels)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)`);

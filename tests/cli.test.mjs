@@ -112,6 +112,26 @@ test("rm trashes items, trash lists them, restore brings one back, and --purge e
   assert.equal(tdo("rm", "--purge").out, "trash is already empty.");
 });
 
+test("restore brings back every id given and prints one line each", () => {
+  const tdo = harness();
+  tdo("add", "first");
+  tdo("add", "second");
+  tdo("rm", "1");
+  tdo("rm", "2");
+  assert.match(tdo("restore", "1", "2").out, /restored #1 {2}normal {2}first\nrestored #2 {2}normal {2}second/);
+  assert.deepEqual(tdo("trash", "--json").json(), []);
+  assert.deepEqual(tdo("ls", "--json").json().map((item) => item.id), [1, 2]);
+});
+
+test("show rejects a second id even when the first item is trashed", () => {
+  const tdo = harness();
+  tdo("add", "first");
+  tdo("add", "second");
+  tdo("rm", "1");
+  assert.match(tdo("show", "1").out, /trashed: .*tdo restore 1/);
+  assert.throws(() => tdo("show", "1", "2"), /tdo show takes one item/);
+});
+
 test("restore picks from the trash when the id is left out", () => {
   let offered;
   const tdo = harness({ pick: (lines) => { offered = lines; return [lines[0].split("\t")[0]]; } });

@@ -9,7 +9,7 @@ import type { DatabaseSync } from "node:sqlite";
 export function migrateToV5(db: DatabaseSync): void {
   db.exec(`
 CREATE TABLE trash (
-  project_id TEXT NOT NULL,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   item_id INTEGER NOT NULL,
   deleted_at TEXT NOT NULL,
   data TEXT NOT NULL,

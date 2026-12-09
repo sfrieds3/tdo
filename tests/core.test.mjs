@@ -260,6 +260,20 @@ test("deleted items wait in the trash and restore with tags, notes, and links", 
   db.close();
 });
 
+test("restore refuses when another item took the same issue while it was trashed", () => {
+  const db = tdo.openDb(":memory:");
+  const project = "github.com/example/widgets";
+  const original = tdo.addItem(db, { project, title: "original" });
+  tdo.attachLink(db, original, "github", project, "42", "https://github.com/example/widgets/issues/42");
+  tdo.deleteItem(db, original);
+  const replacement = tdo.addItem(db, { project, title: "replacement" });
+  tdo.attachLink(db, replacement, "github", project, "42", "https://github.com/example/widgets/issues/42");
+  assert.throws(() => tdo.restoreItem(db, original), /github issue 42 is already linked to github\.com\/example\/widgets#2; refusing to restore #1/);
+  assert.equal(tdo.findTrash(db, "1", project).title, "original", "the failed restore leaves it in the trash");
+  assert.equal(tdo.findItem(db, "gh#42", project).id, 2);
+  db.close();
+});
+
 test("purging removes trashed items for good, by item or by project", () => {
   const db = tdo.openDb(":memory:");
   const widgets = "github.com/example/widgets";
@@ -288,6 +302,7 @@ test("v4 databases gain an empty trash table", () => {
   assert.deepEqual([result.from, result.to], [4, 5]);
   assert.equal(tdo.schemaVersion(db), 5);
   assert.deepEqual(db.prepare("SELECT name FROM sqlite_schema WHERE name LIKE 'trash%' ORDER BY name").all().map((row) => row.name), ["trash", "trash_deleted"]);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_list(trash)").all().map((row) => [row.table, row.from, row.on_delete]), [["projects", "project_id", "CASCADE"]]);
   db.close();
 });
 

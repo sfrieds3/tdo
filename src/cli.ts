@@ -38,6 +38,7 @@ import {
   getLocalConfigPath,
   getDbPath,
   loadConfig,
+  NotFoundError,
   type IdChange,
   parseQuickAdd,
   parseStatusFilter,
@@ -174,6 +175,15 @@ const OPTIONS = {
 const STATUS_COMMANDS: Record<string, Status> = { start: "doing", done: "done", drop: "dropped", reopen: "open" };
 
 class UsageError extends Error {}
+
+/** A missing item, locally or (as a plain Error) from an SSH-store helper. */
+function isNotFound(error: unknown): boolean {
+  return error instanceof NotFoundError || (error instanceof Error && /^(?:remote tdo: )?No tdo item #\d+ in .+\.$/.test(error.message));
+}
+
+function isTrashNotFound(error: unknown): boolean {
+  return error instanceof Error && /^(?:remote tdo: )?No trashed item #\d+/.test(error.message);
+}
 
 /** Interactive hooks, injectable for tests. Without them the CLI uses fzf and $EDITOR on a terminal. */
 export type Interactive = {
@@ -459,8 +469,8 @@ export function run(argv: string[], io: Io): number {
   const find = (value: string | undefined) => db.call("findItem", requireRef(value), project().key);
   const color = !json && !!io.color;
   const all = !!values.all;
-  /** This tdo invocation, for fzf preview commands. */
-  const self = [process.execPath, ...process.execArgv, process.argv[1] ?? "tdo", "--db", dbPath, "--project", project().key].map(shellQuote).join(" ");
+  /** This tdo invocation, for fzf preview commands; resolved only when a picker actually runs. */
+  const self = () => [process.execPath, ...process.execArgv, process.argv[1] ?? "tdo", "--db", dbPath, "--project", project().key].map(shellQuote).join(" ");
 
   /** Items named on the command line, or picked with fzf when there are none. */
   const targets = (refs: string[] = args): Item[] => {
@@ -473,7 +483,7 @@ export function run(argv: string[], io: Io): number {
     const lines = items.map((item) => `${item.project}#${item.id}\t${formatItemLine(item, { showProject: all, color: true, issueIds: issueIdsFor(config, item.project) })}`);
     const multi = MULTI_COMMANDS.has(command);
     const header = `tdo ${command}${all ? " (all projects)" : ` · ${project().key}`}${multi ? " · tab to mark several" : ""}`;
-    const picked = pick(lines, { multi, header, preview: `${self} show {1}` });
+    const picked = pick(lines, { multi, header, preview: `${self()} show {1}` });
     if (!picked.length) throw new Cancelled();
     return picked.map((ref) => db.call("findItem", ref, project().key));
   };
@@ -491,7 +501,7 @@ export function run(argv: string[], io: Io): number {
     const entries = db.call("listTrash", all ? undefined : project().key);
     if (!entries.length) throw new Error(`trash is empty${all ? "" : ` in ${project().key}`}.`);
     const lines = entries.map((entry) => `${entry.project}#${entry.id}\t${formatTrashLine(entry, { showProject: all, color: true })}`);
-    const picked = pick(lines, { multi: false, header: `tdo ${command} · trashed items${all ? " (all projects)" : ` · ${project().key}`}`, preview: `${self} show {1}` });
+    const picked = pick(lines, { multi: false, header: `tdo ${command} · trashed items${all ? " (all projects)" : ` · ${project().key}`}`, preview: `${self()} show {1}` });
     if (!picked.length) throw new Cancelled();
     return picked.map(findTrashed);
   };
@@ -667,15 +677,20 @@ export function run(argv: string[], io: Io): number {
         return 0;
       }
       case "show": {
+        if (args.length > 1) throw new UsageError("tdo show takes one item.");
         if (args.length) {
           try {
             const item = one();
             emit(item, formatItemDetail(item));
             return 0;
           } catch (error) {
+            // Only a missing item falls back to the trash; other errors (bad ref, usage) still surface.
+            if (!isNotFound(error)) throw error;
             // A trashed item still answers by id, explaining where it went and how to restore it.
             let trashed: TrashedItem | undefined;
-            try { trashed = findTrashed(args[0]!); } catch { /* not in the trash either: report the original error */ }
+            try { trashed = findTrashed(args[0]!); } catch (trashError) {
+              if (!isTrashNotFound(trashError)) throw trashError;
+            }
             if (!trashed) throw error;
             emit(trashed, formatTrashedDetail(trashed));
             return 0;
@@ -790,9 +805,8 @@ export function run(argv: string[], io: Io): number {
         return 0;
       }
       case "restore": {
-        const entry = trashTargets()[0]!;
-        const item = db.call("restoreItem", entry);
-        emit(item, `restored ${formatItemLine(item, { color })}`);
+        const restored = trashTargets().map((entry) => db.call("restoreItem", entry));
+        emit(restored.length === 1 ? restored[0] : restored, restored.map((item) => `restored ${formatItemLine(item, { color })}`).join("\n"));
         return 0;
       }
       case "count": {
