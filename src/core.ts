@@ -100,6 +100,8 @@ export type Item = {
   body: string | null;
   priority: Priority;
   status: Status;
+  /** Calendar date (`YYYY-MM-DD`) the item should be done by; null when it has none. */
+  dueDate: string | null;
   tags: string[];
   fileRef: string | null;
   source: string | null;
@@ -122,6 +124,8 @@ export type NewItem = {
   priority?: Priority;
   tags?: string[];
   fileRef?: string;
+  /** `YYYY-MM-DD`, or null for no due date. */
+  dueDate?: string | null;
   source?: string;
   sessionId?: string;
   host?: string;
@@ -136,6 +140,8 @@ export type ItemPatch = {
   addTags?: string[];
   removeTags?: string[];
   fileRef?: string | null;
+  /** `YYYY-MM-DD` sets it, null clears it, undefined leaves it unchanged. */
+  dueDate?: string | null;
 };
 
 export type ListFilter = {
@@ -151,6 +157,8 @@ export type ListFilter = {
   /** Only items with a tracker link. */
   linked?: boolean;
   awaiting?: boolean;
+  /** Only items whose due date is before today. */
+  overdue?: boolean;
 };
 
 export const DEFAULT_LIST_LIMIT = 500;
@@ -174,6 +182,36 @@ export function requirePriority(value: unknown): Priority {
   const priority = parsePriority(value);
   if (!priority) throw new Error(`priority must be one of: ${PRIORITIES.join(", ")}.`);
   return priority;
+}
+
+/**
+ * Parses a due date: `YYYY-MM-DD` must be a real calendar date; `none` (or an empty string) clears
+ * it to null; undefined means the caller did not mention it. Returns undefined for invalid input.
+ */
+export function parseDueDate(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== "string") return undefined;
+  const text = value.trim().toLowerCase();
+  if (!text || text === "none") return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!match) return undefined;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return undefined;
+  return text;
+}
+
+export function requireDueDate(value: unknown): string | null {
+  const due = parseDueDate(value);
+  if (due === undefined) throw new Error(`due date must be YYYY-MM-DD (a real calendar date) or none, got ${JSON.stringify(value)}.`);
+  return due;
+}
+
+/** Today as a local calendar date, matching the `YYYY-MM-DD` stored on items. */
+export function today(): string {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
 export function parseStatusFilter(value: unknown): StatusFilter {
@@ -733,6 +771,7 @@ type ItemRow = {
   body: string | null;
   priority: number;
   status: Status;
+  due_date: string | null;
   tag_list: string | null;
   file_ref: string | null;
   source: string | null;
@@ -774,6 +813,7 @@ function toItem(row: ItemRow, notes: Note[], links: Link[]): Item {
     body: row.body,
     priority: PRIORITIES[Number(row.priority)] ?? "normal",
     status: row.status,
+    dueDate: row.due_date,
     tags: row.tag_list ? row.tag_list.split(",") : [],
     fileRef: row.file_ref,
     source: row.source,
@@ -882,10 +922,11 @@ export function addItem(db: DatabaseSync, input: NewItem, intent?: AutoIntent): 
     const projectId = ensureProject(db, project);
     const id = Number((db.prepare("UPDATE projects SET next_item_id = next_item_id + 1 WHERE id = ? RETURNING next_item_id - 1 AS id").get(projectId) as { id: number }).id);
     const timestamp = now();
-    db.prepare(`INSERT INTO items (project_id, id, title, body, priority, file_ref, source, session_id, host, created_at, updated_at, created_by_human)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    db.prepare(`INSERT INTO items (project_id, id, title, body, priority, file_ref, source, session_id, host, created_at, updated_at, created_by_human, due_date)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       projectId, id, title, cleanOptional(input.body), PRIORITIES.indexOf(priority), cleanOptional(input.fileRef),
       cleanOptional(input.source), cleanOptional(input.sessionId), cleanOptional(input.host), timestamp, timestamp, input.createdByHuman ? 1 : 0,
+      input.dueDate === undefined ? null : requireDueDate(input.dueDate),
     );
     const insertTag = db.prepare("INSERT OR IGNORE INTO tags (project_id, item_id, tag) VALUES (?, ?, ?)");
     for (const tag of normalizeTags(input.tags)) insertTag.run(projectId, id, tag);
@@ -912,6 +953,7 @@ export function updateItem(db: DatabaseSync, key: ItemKey, patch: ItemPatch, int
     if (patch.body !== undefined) { sets.push("body = ?"); values.push(cleanOptional(patch.body)); }
     if (patch.priority !== undefined) { priority = requirePriority(patch.priority); sets.push("priority = ?"); values.push(PRIORITIES.indexOf(priority)); }
     if (patch.fileRef !== undefined) { sets.push("file_ref = ?"); values.push(cleanOptional(patch.fileRef)); }
+    if (patch.dueDate !== undefined) { sets.push("due_date = ?"); values.push(requireDueDate(patch.dueDate)); }
     let tagsChanged = false;
     const removeTag = db.prepare("DELETE FROM tags WHERE project_id = ? AND item_id = ? AND tag = ?");
     for (const tag of normalizeTags(patch.removeTags)) tagsChanged = Number(removeTag.run(projectId, id, tag).changes) > 0 || tagsChanged;
@@ -1411,6 +1453,7 @@ export function listItems(db: DatabaseSync, filter: ListFilter = {}): Item[] {
   if (query) { where.push("(i.project_id, i.id) IN (SELECT project_id, item_id FROM items_fts WHERE items_fts MATCH ?)"); values.push(query); }
   if (filter.awaiting) where.push("EXISTS (SELECT 1 FROM links l WHERE l.project_id = i.project_id AND l.item_id = i.id AND l.state = 'awaiting-approval')");
   if (filter.linked) where.push("EXISTS (SELECT 1 FROM links l WHERE l.project_id = i.project_id AND l.item_id = i.id)");
+  if (filter.overdue) { where.push("i.due_date IS NOT NULL AND i.due_date < ?"); values.push(today()); }
   const closedFirst = status === "closed" || status === "done" || status === "dropped";
   const order = closedFirst
     ? "i.closed_at DESC, i.created_at DESC"
@@ -1501,6 +1544,7 @@ export function formatItemLine(item: Item, options: FormatOptions = {}): string 
   else if (marker) parts.push(paint(marker, color, marker.endsWith("!") ? "red" : "dim"));
   if (item.tags.length) parts.push(paint(item.tags.map((tag) => `#${tag}`).join(" "), color, "cyan"));
   if (item.fileRef) parts.push(paint(`@ ${item.fileRef}`, color, "dim"));
+  if (item.dueDate) parts.push(paint(`due ${item.dueDate}`, color, item.dueDate < today() ? "red" : "dim"));
   return parts.join("  ");
 }
 
@@ -1615,6 +1659,7 @@ export function formatItemDetail(item: Item, events?: ItemEvent[]): string {
     `project:  ${item.project}`,
     `status:   ${item.status}${item.closedAt ? ` (${item.closedAt.slice(0, 10)})` : ""}`,
     `priority: ${item.priority}`,
+    ...(item.dueDate ? [`due:      ${item.dueDate}${item.dueDate < today() ? " (overdue)" : ""}`] : []),
   ];
   if (item.tags.length) lines.push(`tags:     ${item.tags.join(", ")}`);
   if (item.fileRef) lines.push(`file:     ${item.fileRef}`);

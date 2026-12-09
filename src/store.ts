@@ -7,8 +7,8 @@ import { isIP } from "node:net";
 import * as core from "./core.ts";
 import * as queue from "./link-ops.ts";
 
-// v2 adds unbounded lists; v3 adds notes/filing; v4 adds lifecycle queues; v5 adds auto intent/awaiting filters; v6 adds synced labels; v7 adds inbound issue pull; v8 adds the trash; v9 adds pruning; v10 adds item history.
-export const RPC_VERSION = 10;
+// v2 adds unbounded lists; v3 adds notes/filing; v4 adds lifecycle queues; v5 adds auto intent/awaiting filters; v6 adds synced labels; v7 adds inbound issue pull; v8 adds the trash; v9 adds pruning; v10 adds item history; v11 adds item due dates.
+export const RPC_VERSION = 11;
 export const MAX_RPC_BYTES = 8 * 1024 * 1024;
 export const SSH_TIMEOUT_MS = 20_000;
 
@@ -137,13 +137,13 @@ function object(fields: Record<string, Validator>): Validator {
 const project = object({ key: string, name: string, root: optional(string) });
 const key: Validator = (v) => !!v && typeof v === "object" && !Array.isArray(v) && string((v as core.ItemKey).projectId) && integer((v as core.ItemKey).id);
 const priority = oneOf(core.PRIORITIES);
-const newItem = object({ project: (v) => string(v) || project(v), title: string, body: optional(string), priority: optional(priority), tags: optional(strings), fileRef: optional(string), source: optional(string), sessionId: optional(string), host: optional(string), createdByHuman: optional(boolean) });
-const patch = object({ title: optional(string), body: optional(nullable(string)), priority: optional(priority), addTags: optional(strings), removeTags: optional(strings), fileRef: optional(nullable(string)) });
+const newItem = object({ project: (v) => string(v) || project(v), title: string, body: optional(string), priority: optional(priority), tags: optional(strings), fileRef: optional(string), dueDate: optional(nullable(string)), source: optional(string), sessionId: optional(string), host: optional(string), createdByHuman: optional(boolean) });
+const patch = object({ title: optional(string), body: optional(nullable(string)), priority: optional(priority), addTags: optional(strings), removeTags: optional(strings), fileRef: optional(nullable(string)), dueDate: optional(nullable(string)) });
 const autoIntent = object({ provider: oneOf(["github"]), destination: string, tag: string, authorized: boolean });
 const importIssue = object({ project: string, provider: string, destination: string, externalId: string, url: string, title: string, body: optional(nullable(string)), tags: optional(strings), labels: optional(strings) });
 const inboundPatch = object({ state: optional(oneOf(["open", "closed"])), title: optional(string), body: optional(nullable(string)), done: optional(string) });
 const pruneOptions = object({ before: string, project: optional(string), purge: optional(boolean), dryRun: optional(boolean) });
-const filter = object({ project: optional(string), status: optional(oneOf(core.STATUS_FILTERS)), tags: optional(strings), minPriority: optional(priority), query: optional(string), limit: optional(limit), linked: optional(boolean), awaiting: optional(boolean) });
+const filter = object({ project: optional(string), status: optional(oneOf(core.STATUS_FILTERS)), tags: optional(strings), minPriority: optional(priority), query: optional(string), limit: optional(limit), linked: optional(boolean), awaiting: optional(boolean), overdue: optional(boolean) });
 const outcome: Validator = (v) => object({ ok: (x) => x === true, externalId: string, url: string, snapshot: optional(object({ title: string, body: nullable(string), fileRef: nullable(string), tags: optional(strings) })), labels: optional(strings) })(v) || object({ ok: (x) => x === false, kind: oneOf(["attention", "retryable", "uncertain"]), message: string })(v);
 const validators: Record<Operation, Validator[]> = {
   leaseLinkOps: [key, string, string, optional(object({ destination: string, externalId: nullable(string), url: nullable(string), createdAt: string }))], nextLinkOp: [key, string, string], ackOp: [key, string, string, integer, optional(strings)], failOp: [key, string, string, integer, boolean, string], releaseLinkOps: [key, string, string, optional(object({ destination: string, externalId: nullable(string), url: nullable(string), createdAt: string }))], retryLinkOps: [string],
@@ -185,7 +185,7 @@ const array = (test: Validator): Validator => (v) => Array.isArray(v) && v.every
 const note = object({ seq: integer, status: nullable(oneOf(core.STATUSES)), body: string, createdAt: string });
 const link = object({ provider: string, destination: string, state: oneOf(core.LINK_STATES), externalId: nullable(string), url: nullable(string), error: nullable(string), claimedAt: nullable(string), createdAt: string, syncedAt: nullable(string), labels: nullable(strings), queued: number, attention: number, syncError: nullable(string) });
 const event = object({ seq: integer, kind: oneOf(core.EVENT_KINDS), from: nullable(string), to: nullable(string), note: nullable(string), createdAt: string });
-const itemFields = { id: integer, projectId: string, project: string, title: string, body: nullable(string), priority, status: oneOf(core.STATUSES), tags: strings, fileRef: nullable(string), source: nullable(string), sessionId: nullable(string), host: nullable(string), createdAt: string, updatedAt: string, closedAt: nullable(string), notes: array(note), links: array(link) };
+const itemFields = { id: integer, projectId: string, project: string, title: string, body: nullable(string), priority, status: oneOf(core.STATUSES), dueDate: nullable(string), tags: strings, fileRef: nullable(string), source: nullable(string), sessionId: nullable(string), host: nullable(string), createdAt: string, updatedAt: string, closedAt: nullable(string), notes: array(note), links: array(link) };
 const item = object(itemFields);
 const trashedItem = object({ ...itemFields, deletedAt: string });
 const pruneResult = object({ before: string, project: nullable(string), dryRun: boolean, purge: boolean, matched: number, pruned: number, items: array(item) });
