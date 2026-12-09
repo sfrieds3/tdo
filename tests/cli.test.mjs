@@ -646,6 +646,47 @@ test("-b - is refused on a terminal and rejects an empty body", () => {
   assert.throws(() => empty("edit", "1", "-b", "-"), /body read from stdin was empty/);
   assert.equal(empty("show", "1", "--json").json().body, "kept", "nothing changed");
 });
+test("mv moves an item across projects and prints its new ref", () => {
+  const tdo = harness();
+  tdo("add", "wrong project", "-t", "ci");
+  tdo("add", "stays here");
+  tdo("add", "already there", "--project", "github.com/example/gadgets");
+
+  const moved = tdo("mv", "1", "--project", "gadgets", "--json").json();
+  assert.equal(moved.project, "github.com/example/gadgets");
+  assert.equal(moved.id, 2, "renumbered into the destination");
+  assert.deepEqual(moved.tags, ["ci"]);
+  assert.throws(() => tdo("show", "1"), /No tdo item #1/);
+  assert.match(tdo("show", "gadgets#2").out, /^#2 wrong project/);
+
+  assert.match(tdo("mv", "gadgets#2", "--project", PROJECT).out, /^moved widgets#3/);
+  assert.throws(() => tdo("mv", "2", "--project", PROJECT), /already in github\.com\/example\/widgets/);
+  assert.throws(() => tdo("mv", "2"), /needs a destination/);
+  assert.throws(() => tdo("mv", "2", "--project", "gadgets", "extra"), /usage: tdo mv/);
+  assert.throws(() => tdo("mv", "99", "--project", "gadgets"), /No tdo item #99/);
+});
+
+test("mv detaches a link only with --detach and warns that the issue was left alone", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tdo-mv-"));
+  const env = { TDO_DB: path.join(dir, "tdo.db"), TDO_PROJECT: PROJECT, XDG_CONFIG_HOME: path.join(dir, "config") };
+  const tdo = (...argv) => {
+    const out = [];
+    const err = [];
+    run(argv, { out: (text) => out.push(text), err: (text) => err.push(text), cwd: dir, env });
+    return { out: out.join("\n"), err: err.join("\n") };
+  };
+  tdo("add", "linked item");
+  const db = core.openDb(path.join(dir, "tdo.db"));
+  try {
+    core.attachLink(db, core.findItem(db, "1", PROJECT), "github", PROJECT, "42", "https://github.com/example/widgets/issues/42");
+  } finally {
+    db.close();
+  }
+  assert.throws(() => tdo("mv", "1", "--project", "gadgets"), /--detach/);
+  const result = tdo("mv", "1", "--project", "gadgets", "--detach");
+  assert.match(result.out, /^moved gadgets#1/);
+  assert.match(result.err, /left https:\/\/github\.com\/example\/widgets\/issues\/42 unchanged on github\.com\/example\/widgets/);
+});
 
 test("invalid input raises clear errors", () => {
   const tdo = harness();

@@ -99,6 +99,8 @@ usage:
                             this project's trash (-a: every project)
   tdo trash [-a]            list trashed items
   tdo restore [id]          put a trashed item back
+  tdo mv <id> --project KEY [--detach]
+                            move an item to another project; --detach drops its issue link
   tdo prune [--before DATE] [--project KEY] [--dry-run] [--purge] [--backup FILE]
                             archive done/dropped items closed before DATE
                             (default: 90 days ago; DATE is YYYY-MM-DD or e.g. 30d);
@@ -947,6 +949,17 @@ export function run(argv: string[], io: Io): number {
           : `${result.dryRun ? (result.purge ? "would permanently delete" : "would prune") : (result.purge ? "permanently deleted" : "pruned")} ${result.matched} item${result.matched === 1 ? "" : "s"} closed before ${before} in ${where}${result.purge ? "" : " (restore with tdo restore)"}.`;
         if (json) emit({ ...result, backup: backupPath ?? null }, summary);
         else io.out(`${summary}${backupPath ? `\nbackup: ${backupPath}` : ""}`);
+        return 0;
+      }
+      case "mv": {
+        if (args.length !== 1) throw new UsageError("usage: tdo mv <id> --project KEY [--detach]");
+        if (!values.project) throw new UsageError("tdo mv needs a destination: --project KEY");
+        // --project names the destination here, so the source resolves from the checkout (or a NAME#3 ref).
+        const source = resolveProject(cwd, { env: io.env, config });
+        const target = db.call("findItem", requireRef(args[0]), source.key);
+        const moved = db.call("moveItem", target, values.project, { detach: !!values.detach });
+        for (const link of target.links) warn(`tdo: left ${link.url ?? link.destination} unchanged on ${link.destination}.`);
+        emit(moved, `moved ${formatItemLine(moved, { showProject: true, color })}`);
         return 0;
       }
       case "count": {

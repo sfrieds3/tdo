@@ -139,6 +139,7 @@ Use `@v0.2.3` to pin an exact release, or a local path (`"~/code/tdo"`) while ha
 | `tdo rm [id] [--purge]` | Move an item to the trash (recoverable with `tdo restore`). `--purge` permanently deletes it, or with no id empties this project's trash (`-a`: every project). |
 | `tdo trash [-a]` | List trashed items, newest first, with their deletion time. |
 | `tdo restore [id]` | Put a trashed item back, with its tags, notes, and issue links. |
+| `tdo mv <id> --project KEY [--detach]` | Move an item to another project, renumbering it there and carrying its tags and notes. A linked GitHub issue belongs to the old repository, so the move is refused unless `--detach` drops the local link (the issue is left untouched). |
 | `tdo prune [--before DATE] [--project KEY] [--dry-run] [--purge] [--backup FILE]` | Archive done/dropped items closed before `DATE` (default: 90 days ago; `YYYY-MM-DD` or a relative span such as `30d`) into the trash, printing a JSON backup first. `--backup FILE` writes the backup to a file, `--dry-run` only reports, and `--purge` deletes permanently. Open and doing items never match. |
 | `tdo pick [-a] [-s STATUS]` | Pick items with fzf and print their refs, for scripting: `tdo done $(tdo pick)`. |
 | `tdo work` | [Pick an active item in Rex](#start-work-in-rex) and open a new worktree tab, optionally with Pi. |

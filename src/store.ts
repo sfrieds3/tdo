@@ -7,8 +7,8 @@ import { isIP } from "node:net";
 import * as core from "./core.ts";
 import * as queue from "./link-ops.ts";
 
-// v2 adds unbounded lists; v3 adds notes/filing; v4 adds lifecycle queues; v5 adds auto intent/awaiting filters; v6 adds synced labels; v7 adds inbound issue pull; v8 adds the trash; v9 adds pruning; v10 adds item history; v11 adds item due dates; v12 adds item merge.
-export const RPC_VERSION = 12;
+// v2 adds unbounded lists; v3 adds notes/filing; v4 adds lifecycle queues; v5 adds auto intent/awaiting filters; v6 adds synced labels; v7 adds inbound issue pull; v8 adds the trash; v9 adds pruning; v10 adds item history; v11 adds item due dates; v12 adds item merge; v13 adds item move.
+export const RPC_VERSION = 13;
 export const MAX_RPC_BYTES = 8 * 1024 * 1024;
 export const SSH_TIMEOUT_MS = 20_000;
 
@@ -39,6 +39,7 @@ const operations = {
   prunableItems: core.prunableItems,
   pruneItems: core.pruneItems,
   mergeItems: core.mergeItems,
+  moveItem: core.moveItem,
   getLink: core.getLink,
   claimLinkCreate: core.claimLinkCreate,
   finishLinkCreate: core.finishLinkCreate,
@@ -150,13 +151,14 @@ const autoIntent = object({ provider: oneOf(["github"]), destination: string, ta
 const importIssue = object({ project: string, provider: string, destination: string, externalId: string, url: string, title: string, body: optional(nullable(string)), tags: optional(strings), labels: optional(strings) });
 const inboundPatch = object({ state: optional(oneOf(["open", "closed"])), title: optional(string), body: optional(nullable(string)), done: optional(string) });
 const pruneOptions = object({ before: string, project: optional(string), purge: optional(boolean), dryRun: optional(boolean) });
+const moveOptions = object({ detach: optional(boolean) });
 const filter = object({ project: optional(string), status: optional(oneOf(core.STATUS_FILTERS)), tags: optional(strings), minPriority: optional(priority), query: optional(string), limit: optional(limit), linked: optional(boolean), awaiting: optional(boolean), overdue: optional(boolean) });
 const outcome: Validator = (v) => object({ ok: (x) => x === true, externalId: string, url: string, snapshot: optional(object({ title: string, body: nullable(string), fileRef: nullable(string), tags: optional(strings) })), labels: optional(strings) })(v) || object({ ok: (x) => x === false, kind: oneOf(["attention", "retryable", "uncertain"]), message: string })(v);
 const validators: Record<Operation, Validator[]> = {
   leaseLinkOps: [key, string, string, optional(object({ destination: string, externalId: nullable(string), url: nullable(string), createdAt: string }))], nextLinkOp: [key, string, string], ackOp: [key, string, string, integer, optional(strings)], failOp: [key, string, string, integer, boolean, string], releaseLinkOps: [key, string, string, optional(object({ destination: string, externalId: nullable(string), url: nullable(string), createdAt: string }))], retryLinkOps: [string],
   listLinkedItems: [string],
   addItem: [newItem, optional(autoIntent)], importItems: [importOptions], listItems: [optional(filter)], findItem: [string, string], getItem: [key], getItemByNumber: [string, integer], listEvents: [key, optional(limit)],
-  updateItem: [key, patch, optional(autoIntent)], setStatus: [key, oneOf(core.STATUSES), optional(nullable(string)), optional(boolean)], addNote: [key, string], deleteItem: [key], mergeItems: [key, keys], countActive: [string],
+  updateItem: [key, patch, optional(autoIntent)], setStatus: [key, oneOf(core.STATUSES), optional(nullable(string)), optional(boolean)], addNote: [key, string], deleteItem: [key], mergeItems: [key, keys], moveItem: [key, (v) => string(v) || project(v), optional(moveOptions)], countActive: [string],
   findTrashItem: [string, string], listTrash: [optional(string)], restoreItem: [key], purgeItem: [key], purgeTrash: [optional(string)], prunableItems: [string, optional(string)], pruneItems: [pruneOptions],
   getLink: [key, string], claimLinkCreate: [key, string, string, oneOf(["create", "force"])], finishLinkCreate: [key, string, string, outcome, optional(boolean)],
   expireStaleClaims: [string], attachLink: [key, string, string, string, string], detachLink: [key, string], listLinkedIssueIds: [string, string], importIssue: [importIssue], applyInbound: [key, string, inboundPatch], countLinks: [string],
@@ -203,6 +205,7 @@ const resultValidators: Record<Operation, Validator> = {
   listLinkedItems: array(item),
   addItem: item, importItems: object({ dryRun: boolean, update: boolean, imported: object({ open: number, doing: number, done: number, dropped: number }), updated: number, skipped: number, items: array(object({ title: string, action: oneOf(["added", "updated", "skipped"]), status: oneOf(core.STATUSES), id: optional(integer) })), warnings: array(string) }), listItems: array(item), findItem: item, getItem: nullable(item), getItemByNumber: nullable(item), listEvents: array(event), updateItem: item, setStatus: item, addNote: item, deleteItem: item,
   mergeItems: object({ keeper: item, merged: array(integer), warnings: array(string) }),
+  moveItem: item,
   findTrashItem: trashedItem, listTrash: array(trashedItem), restoreItem: item, purgeItem: trashedItem, purgeTrash: number, prunableItems: array(item), pruneItems: pruneResult,
   getLink: nullable(link), claimLinkCreate: object({ token: optional(string), link }), finishLinkCreate: nullable(link), expireStaleClaims: (v) => typeof v === "number",
   attachLink: link, detachLink: nullable(link), listLinkedIssueIds: array(string), importIssue: item, applyInbound: item, countLinks: linkCounts,
