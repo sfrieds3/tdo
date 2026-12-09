@@ -69,7 +69,7 @@ usage:
   tdo                       in a terminal with fzf: browse and act on items (see keys below);
                             otherwise the same as tdo ls
   tdo add <title...> [-p PRIO] [-t TAGS] [-b BODY] [-f PATH[:LINE]] [--due DATE] [--source NAME]
-                            (inline !high and #tag work too)
+                            (inline !high and #tag work too; -b - reads the body from stdin)
   tdo ls [-a] [-s STATUS] [-t TAGS] [-p PRIO] [-q TEXT] [-n N] [--linked] [--awaiting]
                             [--sort KEY] [--reverse] [--overdue]
                             N items (default ${DEFAULT_LIST_LIMIT}; 0 = all, no row cap)
@@ -85,7 +85,7 @@ usage:
   tdo edit [id] [--title T] [-p PRIO] [-t +tag,~tag] [-b BODY] [-f REF] [--due DATE]
                             ~tag removes a tag (quote a leading ~: -t '~tag')
                             --due takes YYYY-MM-DD or none to clear it
-                            no flags: edit title and body in $EDITOR
+                            no flags: edit title and body in $EDITOR; -b - reads stdin
   tdo start|done|drop|reopen [id...] [-m NOTE]
   tdo note [id] <text...>   add a note without changing status
   tdo rm [id] [--purge]     move an item to the trash (recover it with tdo restore);
@@ -227,6 +227,10 @@ export type Io = {
   confirm?: (question: string) => boolean;
   /** stdin and stdout are a terminal; decides whether an item was added by a person. */
   tty?: boolean;
+  /** Whether stdin is a terminal; `-b -` is refused then. Defaults to process.stdin.isTTY. */
+  stdinIsTTY?: boolean;
+  /** Reads all of stdin for `-b -`; injectable for tests. Defaults to reading fd 0. */
+  readStdin?: () => string;
   cwd: string;
   env: NodeJS.ProcessEnv;
   color?: boolean;
@@ -243,6 +247,15 @@ export type Io = {
 const MULTI_COMMANDS = new Set(["start", "done", "drop", "reopen", "pick", "push"]);
 /** Recent history entries `tdo show` includes; `tdo log` prints all of them. */
 const SHOW_EVENTS = 5;
+
+/** `-b -` means "read the body from stdin"; anything else is the body itself. */
+function bodyValue(value: string | undefined, io: Io): string | undefined {
+  if (value !== "-") return value;
+  if (io.stdinIsTTY ?? !!process.stdin.isTTY) throw new UsageError("cannot read the body from stdin: stdin is a terminal. Pipe the text in, or pass it as -b TEXT.");
+  const text = (io.readStdin ?? (() => fs.readFileSync(0, "utf8")))();
+  if (!text.trim()) throw new UsageError("the body read from stdin was empty.");
+  return text;
+}
 /** Sources that mean a person typed the command (with a terminal attached). */
 
 function shellQuote(value: string): string {
@@ -624,7 +637,7 @@ export function run(argv: string[], io: Io): number {
           title: quick.title,
           priority: values.priority ? requirePriority(values.priority) : quick.priority,
           tags: [...quick.tags, ...(values.tags ?? [])],
-          body: values.body,
+          body: bodyValue(values.body, io),
           fileRef: values.file,
           dueDate: values.due === undefined ? undefined : requireDueDate(values.due),
           source,
@@ -787,7 +800,7 @@ export function run(argv: string[], io: Io): number {
         const item = db.call("updateItem", target, {
           title: values.title,
           priority: values.priority ? requirePriority(values.priority) : undefined,
-          body: values.body,
+          body: bodyValue(values.body, io),
           fileRef: values.file,
           dueDate: values.due === undefined ? undefined : requireDueDate(values.due),
           addTags: tags.add,

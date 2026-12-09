@@ -580,6 +580,30 @@ test("paths reports the database and config locations", () => {
   assert.equal(paths.configExists, false);
 });
 
+test("add and edit read the body from stdin with -b -", () => {
+  const piped = "first line\nsecond line\n";
+  const tdo = harness({ stdinIsTTY: false, readStdin: () => piped });
+  const added = tdo("add", "piped body !high #ci", "-b", "-", "--json").json();
+  assert.equal(added.body, "first line\nsecond line");
+  assert.equal(added.priority, "high", "quick-add parsing is unchanged");
+  assert.deepEqual(added.tags, ["ci"]);
+  assert.equal(tdo("add", "long flag", "--body", "-", "--json").json().body, "first line\nsecond line");
+  tdo("add", "editable");
+  assert.equal(tdo("edit", "3", "-b", "-", "--json").json().body, "first line\nsecond line");
+  assert.equal(tdo("show", "1", "--json").json().body, "first line\nsecond line");
+});
+
+test("-b - is refused on a terminal and rejects an empty body", () => {
+  const tty = harness({ stdinIsTTY: true });
+  assert.throws(() => tty("add", "x", "-b", "-"), /stdin is a terminal/);
+  assert.throws(() => tty("add", "x", "--body", "-"), /stdin is a terminal/);
+  const empty = harness({ stdinIsTTY: false, readStdin: () => "\n" });
+  assert.throws(() => empty("add", "x", "-b", "-"), /body read from stdin was empty/);
+  empty("add", "keep me", "-b", "kept");
+  assert.throws(() => empty("edit", "1", "-b", "-"), /body read from stdin was empty/);
+  assert.equal(empty("show", "1", "--json").json().body, "kept", "nothing changed");
+});
+
 test("invalid input raises clear errors", () => {
   const tdo = harness();
   assert.throws(() => tdo("add"), /needs a title/);
@@ -599,6 +623,9 @@ test("the script runs as a CLI with usage-error exit codes", () => {
   const bad = spawnSync(process.execPath, [SCRIPT, "nope"], { env, encoding: "utf8" });
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /tdo: unknown command: nope/);
+  const piped = spawnSync(process.execPath, [SCRIPT, "add", "from a pipe", "-b", "-", "--json"], { env, input: "piped body\n", encoding: "utf8" });
+  assert.equal(piped.status, 0, piped.stderr);
+  assert.equal(JSON.parse(piped.stdout).body, "piped body");
 });
 
 test("due dates set, edit, clear, show, and filter overdue", () => {
