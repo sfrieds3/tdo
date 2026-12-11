@@ -124,12 +124,12 @@ Use `@v0.2.3` to pin an exact release, or a local path (`"~/code/tdo"`) while ha
 
 | Command | What it does |
 |---|---|
-| `tdo add <title…> [-p PRIO] [-t TAGS] [-b BODY] [-f PATH[:LINE]] [--due DATE]` | Add an item. `!prio` and `#tag` in the title work too. `--due` takes a calendar date, `YYYY-MM-DD`. |
+| `tdo add <title…> [-p PRIO] [-t TAGS] [-b BODY] [-f PATH[:LINE]] [--due DATE]` | Add an item. `!prio` and `#tag` in the title work too. `--due` takes a calendar date, `YYYY-MM-DD`; `-b -` reads the body from stdin. |
 | `tdo` | In a terminal with [fzf](https://github.com/junegunn/fzf): [browse and act on items](#browser). Otherwise the same as `tdo ls`. |
 | `tdo ls [-a] [-s STATUS] [-t TAGS] [-p PRIO] [-q TEXT] [-n N] [--sort KEY] [--reverse] [--overdue]` | List items. Defaults to active (`open` + `doing`) in this project. `-a` [groups by project](#all-projects); `--sort` reorders and `--reverse` flips it (or the default order); `--overdue` keeps active items whose due date is before today. |
 | `tdo show [id]` | Full details, including the body, notes, issue links, and recent history. |
 | `tdo log [id]` | An item's history, newest first: status, priority, and title changes with timestamps and any status note. `--json` prints the events. |
-| `tdo edit [id] [--title T] [-p PRIO] [-t +add,~remove] [-b BODY] [-f REF] [--due DATE]` | Change an item. `~tag` removes a tag (quote it when it comes first: `-t '~old'`; `--tags=-old` also works). `--due` sets a date or clears it with `none`. With no flags, opens the title and body in `$VISUAL` / `$EDITOR`. |
+| `tdo edit [id] [--title T] [-p PRIO] [-t +add,~remove] [-b BODY] [-f REF] [--due DATE]` | Change an item. `~tag` removes a tag (quote it when it comes first: `-t '~old'`; `--tags=-old` also works). `--due` sets a date or clears it with `none`. With no flags, opens the title and body in `$VISUAL` / `$EDITOR`; `-b -` reads the body from stdin. |
 | `tdo start` / `done` / `drop` / `reopen [id…] [-m NOTE]` | Change status; save the optional note separately from the body. |
 | `tdo note [id] <text…>` | Add a note without changing status. |
 | `tdo push [id…] [--attach URL \| --force \| --detach]` | [File GitHub issues](#github-issues), recover an uncertain attempt, or remove a local link. |
@@ -146,6 +146,15 @@ Use `@v0.2.3` to pin an exact release, or a local path (`"~/code/tdo"`) while ha
 | `tdo completion zsh\|bash\|fish` | Print a shell completion script. |
 | `tdo export [-a] [--md]` | Dump everything as JSON, or as a Markdown checklist. |
 | `tdo migrate [--dry-run]` | Upgrade an older database: back it up, then print which ids changed. |
+
+`-b -` (or `--body -`) reads the body from stdin for `add` and `edit`, so long bodies can be piped in without shell quoting:
+
+```sh
+printf 'the why\nand a repro' | tdo add 'flaky login test' -b -
+tdo edit 3 -b - < notes.md
+```
+
+It is refused with a usage error when stdin is a terminal, and an empty stdin body is an error too, so a stray `-b -` never clears or skips the body silently.
 
 Item ids are numbered per project, so every repo's backlog starts at `#1`. `3` or `#3` means item 3 in the current project; reach another project with `NAME#3` (`gadgets#3`, when the name is unambiguous), `KEY#3` (`github.com/example/gadgets#3`), or `--project KEY`. Cross-project listings (`ls -a`) show ids as `NAME#3`. An item filed as a GitHub issue also answers to its issue number, `gh#45` (current project), or its full issue URL (any project); tdo ids stay the canonical key, so items keep their number before, during and after filing. In `--json` output, `id` is the per-project number and `projectId` is the project's UUID; together they identify an item.
 
