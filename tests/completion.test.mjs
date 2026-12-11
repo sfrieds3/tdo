@@ -41,14 +41,13 @@ test("completion output is shell syntax when the shell is available", () => {
 });
 
 test("zsh passes command names and summaries to its native description renderer", (t) => {
-  const checked = spawnSync("zsh", ["-f", "-c", `
-    source /dev/stdin
+  const checked = spawnSync("zsh", ["-f", "-c", `${invoke("completion", "zsh").out}
     _describe() {
       local -a entries=("\${(@P)4}")
       print -rl -- "\${entries[@]}"
     }
     words=(tdo sh) CURRENT=2 _tdo
-  `], { input: invoke("completion", "zsh").out, encoding: "utf8" });
+  `], { encoding: "utf8" });
   if (checked.error?.code === "ENOENT") return t.skip("zsh not installed");
   assert.equal(checked.status, 0, checked.stderr);
   assert.match(checked.stdout, /^show:Show item details$/m);
@@ -56,24 +55,22 @@ test("zsh passes command names and summaries to its native description renderer"
 });
 
 test("fish displays summaries only when completing command names", (t) => {
-  const checked = spawnSync("fish", ["--no-config", "-c", `
-    source /dev/stdin
+  const checked = spawnSync("fish", ["--no-config", "-c", `${invoke("completion", "fish").out}
     complete -C 'tdo sh'
     complete -C 'tdo help sh'
-  `], { input: invoke("completion", "fish").out, encoding: "utf8" });
+  `], { encoding: "utf8" });
   if (checked.error?.code === "ENOENT") return t.skip("fish not installed");
   assert.equal(checked.status, 0, checked.stderr);
   assert.equal(checked.stdout, "show\tShow item details\n");
 });
 
 test("Bash inserts only the command name", (t) => {
-  const checked = spawnSync("bash", ["--noprofile", "--norc", "-c", `
-    source /dev/stdin
+  const checked = spawnSync("bash", ["--noprofile", "--norc", "-c", `${invoke("completion", "bash").out}
     COMP_WORDS=(tdo sh)
     COMP_CWORD=1
     _tdo
     printf '%s\\n' "\${COMPREPLY[@]}"
-  `], { input: invoke("completion", "bash").out, encoding: "utf8" });
+  `], { encoding: "utf8" });
   if (checked.error?.code === "ENOENT") return t.skip("bash not installed");
   assert.equal(checked.status, 0, checked.stderr);
   assert.equal(checked.stdout, "show\n");
