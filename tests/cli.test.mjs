@@ -175,7 +175,10 @@ test("ls --sort reorders by key and --reverse flips it, leaving the default alon
   assert.deepEqual(ids(), [3, 2], "default order is unchanged");
   assert.deepEqual(ids("--sort", "priority"), [2, 3]);
   assert.deepEqual(ids("--sort", "priority", "--reverse"), [3, 2]);
-  assert.deepEqual(ids("--reverse"), [3, 2], "--reverse alone reverses priority");
+  assert.deepEqual(ids("-s", "all"), [3, 2, 1]);
+  assert.deepEqual(ids("--reverse"), [2, 3], "--reverse alone inverts the default order, not priority order");
+  assert.deepEqual(ids("--reverse", "-s", "all"), [1, 2, 3], "--reverse alone inverts the default order for every status");
+  assert.deepEqual(ids("--reverse", "-n", "1"), [2], "the cap keeps the first row of the inverted order");
   assert.deepEqual(ids("--sort", "id"), [2, 3]);
   assert.deepEqual(ids("--sort", "id", "-s", "all"), [1, 2, 3]);
   assert.deepEqual(ids("--sort", "id", "--reverse", "-s", "all"), [3, 2, 1]);
@@ -198,6 +201,16 @@ test("ls --sort applies before the row limit and within -a groups", () => {
   assert.match(tdo("ls", "-a", "--sort", "id", "--reverse").out, /#3[\s\S]*#2[\s\S]*#1/);
   assert.deepEqual(tdo("ls", "-a", "--sort", "id", "--reverse", "--json").json().map((item) => item.id), [3, 2, 1]);
   assert.deepEqual(tdo("ls", "-a", "--sort", "id", "--reverse", "-n", "2", "--json").json().map((item) => item.id), [3, 2]);
+});
+
+test("ls -a --sort orders project groups by the sorted first item", () => {
+  const tdo = harness();
+  tdo("add", "widgets one");
+  tdo("add", "widgets two");
+  tdo("add", "gadgets urgent !urgent", "--project", "github.com/example/gadgets");
+  assert.match(tdo("ls", "-a", "--sort", "priority").out, /^gadgets[\s\S]*widgets/, "most urgent project group first");
+  assert.match(tdo("ls", "-a", "--sort", "priority", "--reverse").out, /^widgets[\s\S]*gadgets/, "--reverse flips the group order too");
+  assert.deepEqual(tdo("ls", "-a", "--reverse", "--json").json().map((item) => item.id), [2, 1, 1], "--reverse alone inverts each group's default order");
 });
 
 test("unlimited lists, exports, and browser candidates include rows beyond 5000", (t) => {
