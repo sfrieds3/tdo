@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { isatty } from "node:tty";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { COMPLETION_SHELLS, completionHint, completionScript, isCompletionShell } from "./completion.ts";
@@ -34,6 +35,7 @@ import {
   formatMarkdown,
   formatTrashLine,
   formatTrashedDetail,
+  parseImport,
   DEFAULT_PER_PROJECT,
   DEFAULT_LIST_LIMIT,
   LIST_TRUNCATED,
@@ -46,6 +48,7 @@ import {
   NotFoundError,
   type IdChange,
   parseBeforeDate,
+  type ImportResult,
   parseQuickAdd,
   parseStatusFilter,
   projectFromKey,
@@ -122,6 +125,9 @@ usage:
   tdo db check               check connection and schema
   tdo migrate [--dry-run]   upgrade an older database (backs it up first) and print id changes
   tdo export [-a] [--md]    dump all matching items as JSON (default) or Markdown; no row cap
+  tdo import [FILE] [--update] [--dry-run] [--merge]
+                            load tdo export JSON or a Markdown checklist (stdin with -)
+                            into this project; existing titles are skipped unless --update
 
 browser keys (plain tdo, or tdo browse [-a] [-s all]):
   enter view · ctrl-e edit · ctrl-s start · ctrl-d done · ctrl-x drop · ctrl-r reopen
@@ -182,7 +188,9 @@ const OPTIONS = {
   title: { type: "string" },
   message: { type: "string", short: "m" },
   md: { type: "boolean" },
+  update: { type: "boolean" },
   "dry-run": { type: "boolean" },
+  merge: { type: "boolean" },
   source: { type: "string" },
   linked: { type: "boolean" },
   awaiting: { type: "boolean" },
@@ -234,6 +242,8 @@ export type Io = {
   cwd: string;
   env: NodeJS.ProcessEnv;
   color?: boolean;
+  /** Reads piped input for commands that accept stdin; injectable for tests. */
+  stdin?: () => string;
   /** Plain `tdo` opens the fzf browser when true (a terminal with fzf); otherwise it lists. */
   interactive?: boolean;
   /** Runs fzf for the browser; injectable for tests. Returns fzf's exit status. */
@@ -929,12 +939,46 @@ export function run(argv: string[], io: Io): number {
         io.out(values.md && !json ? formatMarkdown(items).trimEnd() : JSON.stringify(items, null, 2));
         return 0;
       }
+      case "import": {
+        if (args.length > 1) throw new UsageError("usage: tdo import [FILE] [--update] [--dry-run] [--merge]");
+        if (all) throw new UsageError("tdo import writes into one project; use --project KEY instead of -a.");
+        const text = readImportInput(args[0], io, cwd);
+        const result = db.call("importItems", { project: project(), items: parseImport(text), update: !!values.update, dryRun: !!values["dry-run"], merge: !!values.merge });
+        for (const warning of result.warnings) warn(`tdo: ${warning}`);
+        emit(result, formatImportResult(result));
+        return 0;
+      }
       default:
         throw new UsageError(`unknown command: ${command}`);
     }
   } finally {
     db.close();
   }
+}
+
+/** Reads an import payload from FILE, or stdin (`-` or no file). */
+function readImportInput(file: string | undefined, io: Io, cwd: string): string {
+  if (!file || file === "-") {
+    if (io.stdin) return io.stdin();
+    // isatty, not process.stdin.isTTY: touching the stdin stream makes a piped fd nonblocking, so the read below would fail with EAGAIN.
+    if (isatty(0)) throw new UsageError("tdo import needs a file, or pipe the export in and pass -");
+    return fs.readFileSync(0, "utf8");
+  }
+  const resolved = path.resolve(cwd, file);
+  try {
+    return fs.readFileSync(resolved, "utf8");
+  } catch (error) {
+    throw new Error(`cannot read ${file}: ${(error as Error).message}`);
+  }
+}
+
+function formatImportResult(result: ImportResult): string {
+  const counts = (["open", "doing", "done", "dropped"] as const).filter((status) => result.imported[status]).map((status) => `${result.imported[status]} ${status}`).join(", ");
+  const added = Object.values(result.imported).reduce((sum, count) => sum + count, 0);
+  const parts = [`${result.dryRun ? "would import" : "imported"} ${added}${counts ? ` (${counts})` : ""}`];
+  if (result.updated) parts.push(`${result.dryRun ? "would update" : "updated"} ${result.updated}`);
+  if (result.skipped) parts.push(`skipped ${result.skipped} already present`);
+  return parts.join("; ");
 }
 
 function deleteWithWarning(store: Store, key: Item, warn: (text: string) => void): Item {
@@ -1229,7 +1273,8 @@ export async function main(): Promise<void> {
       await serveRpc();
       return;
     }
-    const tty = !!process.stdin.isTTY && !!process.stdout.isTTY;
+    // isatty, not process.stdin.isTTY: touching the stdin stream makes a piped fd nonblocking, which breaks reading an import payload from stdin.
+    const tty = isatty(0) && isatty(1);
     process.exitCode = run(process.argv.slice(2), { out: (text) => console.log(text), cwd: process.cwd(), env: process.env, color: useColor(process.env, process.stdout.isTTY), interactive: tty && onPath("fzf", process.env), tty });
   } catch (error) {
     if (error instanceof Cancelled) {

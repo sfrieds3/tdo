@@ -644,3 +644,110 @@ test("due dates set, edit, clear, show, and filter overdue", () => {
   assert.throws(() => tdo("add", "bad", "--due", "2026-02-30"), /real calendar date/);
   assert.throws(() => tdo("edit", "1", "--due", "tomorrow"), /real calendar date/);
 });
+
+test("import restores JSON exports and Markdown checklists", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tdo-import-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const env = { TDO_DB: path.join(dir, "tdo.db"), TDO_PROJECT: PROJECT, XDG_CONFIG_HOME: path.join(dir, "config") };
+  const call = (argv, extra = {}) => {
+    const out = [];
+    const err = [];
+    const code = run(argv, { out: (text) => out.push(text), err: (text) => err.push(text), cwd: dir, env, ...extra });
+    return { code, out: out.join("\n"), err: err.join("\n"), json: () => JSON.parse(out.join("\n")) };
+  };
+  const tdo = (...argv) => call(argv);
+  const gadgets = "github.com/example/gadgets";
+  const inProject = (key, status = "all") => tdo("ls", "--project", key, "-s", status, "--json").json();
+
+  tdo("add", "first !high #ci", "-b", "why", "-f", "src/a.ts:3");
+  tdo("add", "second");
+  tdo("start", "2");
+  tdo("add", "third");
+  tdo("done", "3");
+  const exported = tdo("export").out;
+  assert.equal(JSON.parse(exported).length, 3);
+  const backup = path.join(dir, "backup.json");
+  fs.writeFileSync(backup, exported);
+
+  // JSON export -> another project: fresh ids, mapped fields, preserved statuses.
+  const imported = tdo("import", backup, "--project", gadgets, "--json").json();
+  assert.deepEqual(imported.imported, { open: 1, doing: 1, done: 1, dropped: 0 });
+  assert.equal(imported.updated, 0);
+  assert.equal(imported.skipped, 0);
+  const restored = inProject(gadgets);
+  assert.deepEqual(restored.map((item) => item.id).sort(), [1, 2, 3], "ids restart in the importing project");
+  const first = restored.find((item) => item.title === "first");
+  assert.equal(first.priority, "high");
+  assert.deepEqual(first.tags, ["ci"]);
+  assert.equal(first.body, "why");
+  assert.equal(first.fileRef, "src/a.ts:3");
+  assert.equal(restored.find((item) => item.title === "second").status, "doing");
+  assert.equal(restored.find((item) => item.title === "third").status, "done");
+
+  // Importing again skips exact-title matches unless --update is given.
+  const again = tdo("import", backup, "--project", gadgets, "--json").json();
+  assert.equal(again.skipped, 3);
+  assert.equal(again.imported.open, 0);
+  assert.match(tdo("import", backup, "--project", gadgets).out, /^imported 0; skipped 3 already present$/);
+  const rows = JSON.parse(exported);
+  rows.find((row) => row.title === "first").priority = "urgent";
+  rows.find((row) => row.title === "first").tags = ["updated"];
+  fs.writeFileSync(backup, JSON.stringify(rows));
+  const updated = tdo("import", backup, "--project", gadgets, "--update", "--json").json();
+  assert.equal(updated.updated, 3);
+  const firstAfter = inProject(gadgets).find((item) => item.title === "first");
+  assert.equal(firstAfter.priority, "urgent");
+  assert.deepEqual(firstAfter.tags, ["updated"]);
+
+  // --update with --dry-run plans the update but writes nothing.
+  const secondBefore = inProject(gadgets).find((item) => item.title === "second");
+  rows.find((row) => row.title === "second").priority = "urgent";
+  fs.writeFileSync(backup, JSON.stringify(rows));
+  const dryUpdate = tdo("import", backup, "--project", gadgets, "--update", "--dry-run", "--json").json();
+  assert.equal(dryUpdate.dryRun, true);
+  assert.equal(dryUpdate.updated, 3);
+  assert.equal(inProject(gadgets).find((item) => item.title === "second").priority, secondBefore.priority);
+
+  // Markdown checklist: headings group, metadata and notes come back, [x] is done.
+  const checklist = path.join(dir, "checklist.md");
+  fs.writeFileSync(checklist, tdo("export", "--md").out);
+  const markdown = "github.com/example/markdown";
+  const md = tdo("import", checklist, "--project", markdown, "--json").json();
+  assert.deepEqual(md.imported, { open: 2, doing: 0, done: 1, dropped: 0 }, "Markdown cannot keep doing");
+  const fromMarkdown = inProject(markdown);
+  assert.equal(fromMarkdown.length, 3, "## project headings are not items");
+  assert.equal(fromMarkdown.find((item) => item.title === "second").status, "open");
+  assert.equal(fromMarkdown.find((item) => item.title === "third").status, "done");
+  assert.deepEqual(fromMarkdown.find((item) => item.title === "first").tags, ["ci"]);
+  assert.equal(fromMarkdown.find((item) => item.title === "first").fileRef, "src/a.ts:3");
+
+  // --dry-run plans without writing.
+  const before = inProject(markdown).length;
+  const dry = tdo("import", checklist, "--project", markdown, "--dry-run", "--json").json();
+  assert.equal(dry.dryRun, true);
+  assert.equal(dry.skipped, 3);
+  assert.equal(inProject(markdown).length, before);
+
+  // Stdin: `-` (or no file) reads the piped payload.
+  const piped = call(["import", "-", "--project", "github.com/example/piped", "--json"], { stdin: () => exported }).json();
+  assert.equal(piped.imported.open + piped.imported.doing + piped.imported.done, 3);
+
+  assert.throws(() => tdo("import", path.join(dir, "missing.json")), /cannot read .*missing\.json/);
+  fs.writeFileSync(path.join(dir, "bad.json"), "{nope");
+  assert.throws(() => tdo("import", path.join(dir, "bad.json")), /invalid JSON/);
+  assert.throws(() => tdo("import", backup, "extra"), /usage: tdo import/);
+  assert.throws(() => tdo("import", backup, "-a"), /writes into one project/);
+});
+
+test("import reads a piped stdin payload", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tdo-import-stdin-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const env = { ...process.env, TDO_DB: path.join(dir, "tdo.db"), TDO_PROJECT: PROJECT, XDG_CONFIG_HOME: path.join(dir, "config") };
+  const payload = JSON.stringify([{ title: "piped", priority: "high", status: "doing" }]);
+  const result = spawnSync(process.execPath, [SCRIPT, "import", "-", "--json"], { env, input: payload, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout).imported, { open: 0, doing: 1, done: 0, dropped: 0 });
+  const listed = spawnSync(process.execPath, [SCRIPT, "ls", "-s", "all", "--json"], { env, encoding: "utf8" });
+  assert.equal(JSON.parse(listed.stdout)[0].title, "piped");
+  assert.equal(JSON.parse(listed.stdout)[0].status, "doing");
+});

@@ -903,3 +903,110 @@ test("due dates are validated, stored, filtered, cleared, and formatted", (t) =>
   assert.match(tdo.formatItemLine(due), /due 2000-01-02$/);
   assert.match(tdo.formatItemDetail(due), /due: +2000-01-02 \(overdue\)/);
 });
+test("parseImport reads JSON exports and maps fields onto import items", () => {
+  const items = tdo.parseImport(JSON.stringify([
+    { id: 7, projectId: "uuid", project: "a/b", title: "first", body: "why", priority: "high", status: "doing", tags: ["ci"], fileRef: "src/a.ts:3", notes: [{ seq: 1, status: "open", body: "a note", createdAt: "x" }] },
+    { title: "  second  " },
+  ]));
+  assert.deepEqual(items, [
+    { title: "first", project: "a/b", body: "why", priority: "high", status: "doing", tags: ["ci"], fileRef: "src/a.ts:3", notes: ["a note"] },
+    { title: "second" },
+  ]);
+  assert.deepEqual(tdo.parseImport(JSON.stringify({ title: "one" })), [{ title: "one" }], "a single object is accepted");
+  assert.deepEqual(tdo.parseImport(JSON.stringify([{ title: "x", tags: "a, b" }]))[0].tags, ["a", "b"]);
+  assert.throws(() => tdo.parseImport("[{}]"), /title must not be empty/);
+  assert.throws(() => tdo.parseImport('[{"title":"x","priority":"meh"}]'), /unknown priority/);
+  assert.throws(() => tdo.parseImport('[{"title":"x","status":"nope"}]'), /unknown status/);
+  assert.throws(() => tdo.parseImport("{not json"), /invalid JSON/);
+  assert.throws(() => tdo.parseImport("   "), /input is empty/);
+});
+
+test("parseImport reads Markdown checklists, metadata, headings, and notes", () => {
+  const markdown = `## github.com/example/widgets
+
+- [ ] #3 login test flakes (high #ci \`src/auth.test.ts:88\`)
+  - 2026-01-02 done: added retries
+- [x] #2 rename helpers (low)
+- [x] #4 old idea (normal #cleanup dropped)
+- [ ] plain title with (parens) but no meta
+- [ ] (h) looks like metadata but is not a priority
+- [ ] #9 next route (\`src/app/(marketing)/page.tsx:12\`)
+- [ ] #123 hand-written title stays
+`;
+  assert.deepEqual(tdo.parseImport(markdown), [
+    { title: "login test flakes", project: "github.com/example/widgets", status: "open", priority: "high", tags: ["ci"], fileRef: "src/auth.test.ts:88", notes: ["added retries"] },
+    { title: "rename helpers", project: "github.com/example/widgets", status: "done", priority: "low" },
+    { title: "old idea", project: "github.com/example/widgets", status: "dropped", priority: "normal", tags: ["cleanup"] },
+    { title: "plain title with (parens) but no meta", project: "github.com/example/widgets", status: "open" },
+    { title: "(h) looks like metadata but is not a priority", project: "github.com/example/widgets", status: "open" },
+    { title: "next route", project: "github.com/example/widgets", status: "open", fileRef: "src/app/(marketing)/page.tsx:12" },
+    { title: "#123 hand-written title stays", project: "github.com/example/widgets", status: "open" },
+  ]);
+});
+
+test("importItems writes fresh per-project ids and skips or updates existing titles", (t) => {
+  const db = tdo.openDb(":memory:");
+  t.after(() => db.close());
+  const project = tdo.projectFromKey("github.com/example/widgets");
+  const existing = tdo.addItem(db, { project, title: "existing", body: "old body", priority: "low", tags: ["old"] });
+
+  const result = tdo.importItems(db, { project, items: [
+    { title: "existing", priority: "high" },
+    { title: "fresh", status: "done" },
+    { title: "fresh" },
+  ] });
+  assert.deepEqual(result.imported, { open: 0, doing: 0, done: 1, dropped: 0 });
+  assert.equal(result.updated, 0, "an existing title is skipped by default");
+  assert.equal(result.skipped, 2, "including a title repeated in the same payload");
+  assert.equal(tdo.getItem(db, existing).priority, "low", "skipping leaves the item alone");
+
+  const updatedResult = tdo.importItems(db, { project, update: true, items: [{ title: "existing", priority: "high", tags: ["new"], status: "doing", notes: ["a note"] }] });
+  assert.equal(updatedResult.updated, 1);
+  tdo.importItems(db, { project, update: true, items: [{ title: "existing", priority: "high", tags: ["new"], status: "doing", notes: ["a note"] }] });
+  const updated = tdo.getItem(db, existing);
+  assert.equal(updated.priority, "high");
+  assert.deepEqual(updated.tags, ["new"]);
+  assert.equal(updated.status, "doing");
+  assert.equal(updated.body, "old body", "absent fields are left alone");
+  assert.deepEqual(updated.notes.map((note) => note.body), ["a note"], "a repeated update does not duplicate notes");
+  const fresh = tdo.listItems(db, { project: project.key, status: "done" })[0];
+  assert.equal(fresh.title, "fresh");
+  assert.equal(fresh.id, 2);
+
+  const dry = tdo.importItems(db, { project, items: [{ title: "later", status: "dropped" }], dryRun: true });
+  assert.equal(dry.imported.dropped, 1);
+  assert.equal(dry.items[0].id, undefined);
+  assert.equal(tdo.listItems(db, { project: project.key, query: "later" }).length, 0, "a dry run writes nothing");
+
+  const other = tdo.importItems(db, { project: "github.com/example/gadgets", items: [{ title: "existing" }] });
+  assert.equal(other.items[0].id, 1, "export ids are not reused: each project numbers from 1");
+
+  const dryUpdate = tdo.importItems(db, { project, update: true, dryRun: true, items: [{ title: "existing", priority: "urgent", status: "done" }] });
+  assert.equal(dryUpdate.updated, 1, "a dry run with --update reports the planned update");
+  assert.equal(tdo.getItem(db, existing).priority, "high", "and writes nothing");
+  assert.equal(tdo.getItem(db, existing).status, "doing");
+
+  const multi = [{ title: "one", project: "github.com/example/one" }, { title: "two", project: "github.com/example/two" }];
+  assert.throws(() => tdo.importItems(db, { project, items: multi }), /spans 2 projects .*--merge/);
+  assert.equal(tdo.importItems(db, { project, items: multi, merge: true }).imported.open, 2, "--merge folds a multi-project payload in");
+});
+
+test("importing with --update stays local and never queues tracker operations", (t) => {
+  const db = tdo.openDb(":memory:");
+  t.after(() => db.close());
+  const project = tdo.projectFromKey("github.com/example/widgets");
+  const linked = tdo.addItem(db, { project, title: "linked", body: "old" });
+  tdo.attachLink(db, linked, "github", project.key, "42", `https://${project.key}/issues/42`);
+  const ops = () => db.prepare("SELECT count(*) AS n FROM link_ops").get().n;
+  assert.equal(ops(), 0);
+
+  const result = tdo.importItems(db, { project, update: true, items: [{ title: "linked", priority: "high", status: "done", notes: ["a local note"] }] });
+  assert.equal(result.updated, 1);
+  assert.equal(ops(), 0, "no update, close, reopen, or comment may be queued by import");
+  const updated = tdo.getItem(db, linked);
+  assert.equal(updated.priority, "high");
+  assert.equal(updated.status, "done");
+  assert.deepEqual(updated.notes.map((note) => note.body), ["a local note"]);
+  assert.equal(result.warnings.length, 1);
+  assert.match(result.warnings[0], /linked issue left unchanged/);
+});
