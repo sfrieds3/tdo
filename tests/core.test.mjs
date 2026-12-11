@@ -410,6 +410,54 @@ test("v4 databases gain an empty trash table", () => {
   assert.deepEqual(db.prepare("PRAGMA foreign_key_list(trash)").all().map((row) => [row.table, row.from, row.on_delete]), [["projects", "project_id", "CASCADE"]]);
   db.close();
 });
+test("moveItem renumbers into another project and carries tags, notes, and search", () => {
+  const db = tdo.openDb(":memory:");
+  try {
+    const widgets = "github.com/example/widgets";
+    const gadgets = "github.com/example/gadgets";
+    tdo.addItem(db, { project: gadgets, title: "already there" });
+    const item = tdo.addItem(db, { project: widgets, title: "misplaced item", body: "searchable body", tags: ["ci"], priority: "high" });
+    tdo.addNote(db, item, "noteword");
+    tdo.setStatus(db, item, "doing");
+    const moved = tdo.moveItem(db, item, "gadgets");
+    assert.equal(moved.id, 2, "takes the destination's next number");
+    assert.equal(moved.project, gadgets, "a display name resolves to the full key");
+    assert.equal(moved.title, "misplaced item");
+    assert.equal(moved.body, "searchable body");
+    assert.deepEqual(moved.tags, ["ci"]);
+    assert.equal(moved.priority, "high");
+    assert.equal(moved.status, "doing");
+    assert.deepEqual(moved.notes.map((note) => note.body), ["noteword"]);
+    assert.equal(tdo.getItem(db, item), undefined, "the old key is gone");
+    assert.deepEqual(tdo.listItems(db, { query: "searchable" }).map((row) => `${row.project}#${row.id}`), [`${gadgets}#2`]);
+    assert.deepEqual(tdo.listItems(db, { query: "noteword" }).map((row) => row.id), [2], "notes stay indexed under the new key");
+    assert.equal(tdo.findItem(db, "gadgets#2", widgets).title, "misplaced item");
+
+    const fresh = tdo.addItem(db, { project: widgets, title: "goes somewhere new" });
+    assert.equal(tdo.moveItem(db, fresh, "brand-new").project, "brand-new", "an unknown key creates the project");
+
+    const same = tdo.addItem(db, { project: widgets, title: "stays put" });
+    assert.throws(() => tdo.moveItem(db, same, widgets), /already in github\.com\/example\/widgets/);
+  } finally {
+    db.close();
+  }
+});
+
+test("moveItem refuses a linked item unless detaching the link", () => {
+  const db = tdo.openDb(":memory:");
+  try {
+    const widgets = "github.com/example/widgets";
+    const item = tdo.addItem(db, { project: widgets, title: "filed elsewhere" });
+    tdo.attachLink(db, item, "github", widgets, "7", "https://github.com/example/widgets/issues/7");
+    assert.throws(() => tdo.moveItem(db, item, "github.com/example/gadgets"), /belongs to the old repository[\s\S]*--detach/);
+    assert.equal(tdo.getLink(db, item, "github")?.externalId, "7", "a refused move changes nothing");
+    const moved = tdo.moveItem(db, item, "github.com/example/gadgets", { detach: true });
+    assert.deepEqual(moved.links, []);
+    assert.equal(tdo.getLink(db, moved, "github"), undefined);
+  } finally {
+    db.close();
+  }
+});
 
 const V1_SQL = `CREATE TABLE projects (id INTEGER PRIMARY KEY, key TEXT UNIQUE NOT NULL, display_name TEXT, created_at TEXT NOT NULL);
   CREATE TABLE items (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id), title TEXT NOT NULL, body TEXT,

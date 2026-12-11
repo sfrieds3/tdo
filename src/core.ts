@@ -1507,6 +1507,56 @@ export function mergeItems(db: DatabaseSync, keeperKey: ItemKey, duplicateKeys: 
   }
   return { keeper: requireItem(db, keeper), merged: duplicates.map((duplicate) => duplicate.id), warnings };
 }
+/**
+ * Resolves a destination project reference: an exact key, else a unique display name, else a new key.
+ * The latter lets a move create a project that has no items yet.
+ */
+function resolveProjectRef(db: DatabaseSync, ref: string): string {
+  const text = ref.trim();
+  if (!text) throw new Error("destination project must not be empty.");
+  if (db.prepare("SELECT 1 FROM projects WHERE key = ?").get(text)) return text;
+  const matches = (db.prepare("SELECT key FROM projects WHERE display_name = ? ORDER BY key").all(text) as { key: string }[]).map((row) => row.key);
+  if (matches.length === 1) return matches[0]!;
+  if (matches.length > 1) throw new Error(`${text} matches several projects: ${matches.join(", ")}; use a full key.`);
+  return text;
+}
+
+export type MoveOptions = {
+  /** Drop the item's issue links instead of refusing the move. The issues themselves are untouched. */
+  detach?: boolean;
+};
+
+/**
+ * Moves an item to another project, taking the destination's next number and carrying tags and notes.
+ * An issue link belongs to the old repository, so it blocks the move unless `detach` is set.
+ */
+export function moveItem(db: DatabaseSync, key: ItemKey, destination: Project | string, options: MoveOptions = {}): Item {
+  return transaction(db, () => {
+    const item = requireItem(db, key);
+    const destinationKey = typeof destination === "string" ? resolveProjectRef(db, destination) : destination.key;
+    if (destinationKey === item.project) throw new Error(`#${item.id} is already in ${item.project}.`);
+    if (item.links.length && !options.detach) {
+      const linked = item.links.map((link) => link.url ?? link.destination).join(", ");
+      throw new Error(`#${item.id} is linked to ${linked}; the issue belongs to the old repository. Use --detach to move the item and leave the issue untouched, or remove the link first.`);
+    }
+    const project = typeof destination === "string" ? projectFromKey(destinationKey) : destination;
+    const projectId = ensureProject(db, project);
+    const id = Number((db.prepare("UPDATE projects SET next_item_id = next_item_id + 1 WHERE id = ? RETURNING next_item_id - 1 AS id").get(projectId) as { id: number }).id);
+    if (options.detach) db.prepare("DELETE FROM links WHERE project_id = ? AND item_id = ?").run(item.projectId, item.id);
+    // Child rows have no ON UPDATE CASCADE, so create the new parent first, re-key them, then drop the old row.
+    db.prepare(`INSERT INTO items (project_id, id, title, body, priority, status, file_ref, source, session_id, host, created_at, updated_at, closed_at, created_by_human)
+      SELECT ?, ?, title, body, priority, status, file_ref, source, session_id, host, created_at, updated_at, closed_at, created_by_human
+      FROM items WHERE project_id = ? AND id = ?`).run(projectId, id, item.projectId, item.id);
+    db.prepare("UPDATE tags SET project_id = ?, item_id = ? WHERE project_id = ? AND item_id = ?").run(projectId, id, item.projectId, item.id);
+    db.prepare("UPDATE notes SET project_id = ?, item_id = ? WHERE project_id = ? AND item_id = ?").run(projectId, id, item.projectId, item.id);
+    // The insert trigger indexed title and body under the new key with no notes yet.
+    db.prepare(`UPDATE items_fts SET notes = coalesce((SELECT group_concat(body, char(10)) FROM (SELECT body FROM notes WHERE project_id = ? AND item_id = ? ORDER BY seq)), '') WHERE project_id = ? AND item_id = ?`)
+      .run(projectId, id, projectId, id);
+    // Deletes the old FTS row through items_ad; children were already moved.
+    db.prepare("DELETE FROM items WHERE project_id = ? AND id = ?").run(item.projectId, item.id);
+    return requireItem(db, { projectId, id });
+  });
+}
 
 /** Turns free text into a safe FTS5 prefix query: every word must match. */
 export function ftsQuery(text: string): string | undefined {
