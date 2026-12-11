@@ -125,7 +125,7 @@ Use `@v0.2.3` to pin an exact release, or a local path (`"~/code/tdo"`) while ha
 |---|---|
 | `tdo add <title…> [-p PRIO] [-t TAGS] [-b BODY] [-f PATH[:LINE]]` | Add an item. `!prio` and `#tag` in the title work too. |
 | `tdo` | In a terminal with [fzf](https://github.com/junegunn/fzf): [browse and act on items](#browser). Otherwise the same as `tdo ls`. |
-| `tdo ls [-a] [-s STATUS] [-t TAGS] [-p PRIO] [-q TEXT] [-n N]` | List items. Defaults to active (`open` + `doing`) in this project. `-a` [groups by project](#all-projects). |
+| `tdo ls [-a] [-s STATUS] [-t TAGS] [-p PRIO] [-q TEXT] [-n N] [--sort KEY] [--reverse]` | List items. Defaults to active (`open` + `doing`) in this project. `-a` [groups by project](#all-projects); `--sort` reorders and `--reverse` flips it (or the default order). |
 | `tdo show [id]` | Full details, including the body, notes, and issue links. |
 | `tdo edit [id] [--title T] [-p PRIO] [-t +add,~remove] [-b BODY] [-f REF]` | Change an item. `~tag` removes a tag (quote it when it comes first: `-t '~old'`; `--tags=-old` also works). With no flags, opens the title and body in `$VISUAL` / `$EDITOR`. |
 | `tdo start` / `done` / `drop` / `reopen [id…] [-m NOTE]` | Change status; save the optional note separately from the body. |
@@ -155,6 +155,8 @@ Global options: `--db TARGET` for a one-off local or SSH database override, `--j
 `tdo export` always includes every matching item in the current project (all statuses by default); `-a` spans all projects and `-s` selects statuses. Exports, the CLI browser, and CLI fzf pickers have no row limit. Large SSH results can still exceed the transport byte/time bounds described below; that fails explicitly rather than returning a partial export.
 
 `-p` on `ls` means "this priority or more urgent", so `tdo ls -p high` shows urgent and high items. Priorities accept prefixes (`-p u`).
+
+`tdo ls --sort KEY` orders by `priority`, `created`, `updated`, `status` (doing, open, done, dropped), or `id`, and `--reverse` flips that order: `tdo ls --sort created --reverse -n 10` shows the ten newest items. Without `--sort`, `--reverse` inverts the default listing order. Sorting happens before the row limit, so the cap keeps the first rows of the requested order; without either flag the default order is unchanged. `-a` applies the same order within each project group.
 
 ### Notes
 

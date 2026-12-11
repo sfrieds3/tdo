@@ -200,6 +200,25 @@ test("listItems accepts zero as unlimited and rejects invalid limits", () => {
   } finally { db.close(); }
 });
 
+test("bySort orders by key, reverses, and falls back to priority order", () => {
+  const db = tdo.openDb(":memory:");
+  try {
+    const project = { key: "github.com/example/widgets", name: "widgets" };
+    const low = tdo.addItem(db, { project, title: "low", priority: "low" });
+    const urgent = tdo.addItem(db, { project, title: "urgent", priority: "urgent" });
+    const doing = tdo.addItem(db, { project, title: "doing" });
+    tdo.setStatus(db, doing, "doing");
+    const ids = (items) => items.map((item) => item.id);
+    const items = tdo.listItems(db, { limit: 0 });
+    assert.deepEqual(ids([...items].sort(tdo.bySort("priority"))), [urgent.id, doing.id, low.id]);
+    assert.deepEqual(ids([...items].sort(tdo.bySort("priority", true))), [low.id, doing.id, urgent.id]);
+    assert.deepEqual(ids([...items].sort(tdo.bySort("status"))), [doing.id, urgent.id, low.id]);
+    assert.deepEqual(ids([...items].sort(tdo.bySort("id", true))), [doing.id, urgent.id, low.id]);
+    assert.equal(tdo.parseSortKey("Created"), "created");
+    assert.equal(tdo.parseSortKey("nope"), undefined);
+  } finally { db.close(); }
+});
+
 test("item numbers are per project and never reused", () => {
   const db = tdo.openDb(":memory:");
   const widgets = "github.com/example/widgets";
@@ -514,6 +533,14 @@ test("grouped list renders bold project headers and per-project caps", () => {
     "  #1  high    g-high",
   ].join("\n"));
   assert.match(tdo.formatGroupedList(items, { color: true }), /^\x1b\[1mwidgets\x1b\[22m/);
+  assert.equal(tdo.formatGroupedList(items, { perProject: 1, reverse: true }), [
+    "gadgets  github.com/example/gadgets · 1 item, 1!",
+    "  #1  high    g-high",
+    "",
+    "widgets  github.com/example/widgets · 2 items, 1!",
+    "  #1  low     w-low",
+    "  … 1 more (tdo ls --project github.com/example/widgets -n 0)",
+  ].join("\n"));
   assert.equal(tdo.formatGroupedList([]), "(nothing here)");
   assert.deepEqual(tdo.parseEditorText("title\r\n\r\nbody\n"), { title: "title", body: "body" });
 });
