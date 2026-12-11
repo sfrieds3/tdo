@@ -92,6 +92,33 @@ test("edit removes tags with ~tag and handles -t=… without creating '=' tags",
   assert.deepEqual(tdo("add", "eq", "-t=qux", "--json").json().tags, ["qux"]);
 });
 
+test("edit applies priority and tag changes to several ids", () => {
+  const tdo = harness();
+  tdo("add", "one");
+  tdo("add", "two", "-p", "low", "-t", "old");
+  tdo("add", "three", "-t", "old,keep");
+  const edited = tdo("edit", "1", "2", "3", "-p", "high", "-t", "+new,~old", "--json").json();
+  assert.ok(Array.isArray(edited));
+  assert.deepEqual(edited.map((item) => item.id), [1, 2, 3]);
+  assert.deepEqual(edited.map((item) => item.priority), ["high", "high", "high"]);
+  assert.deepEqual(edited.map((item) => item.tags), [["new"], ["new"], ["keep", "new"]]);
+  const text = tdo("edit", "1", "2", "-t", "extra").out;
+  assert.equal(text.split("\n").length, 2);
+  assert.match(text, /^updated #1/);
+  assert.match(text, /\nupdated #2/);
+});
+
+test("edit with several ids only accepts priority and tag changes", () => {
+  const tdo = harness();
+  tdo("add", "one");
+  tdo("add", "two");
+  assert.throws(() => tdo("edit", "1", "2", "--title", "nope"), /only supports -p\/--priority and -t\/--tags.*--title/);
+  assert.throws(() => tdo("edit", "1", "2", "-b", "nope"), /only supports -p\/--priority and -t\/--tags.*-b\/--body/);
+  assert.throws(() => tdo("edit", "1", "2", "-f", "src/a.ts"), /only supports -p\/--priority and -t\/--tags.*-f\/--file/);
+  assert.throws(() => tdo("edit", "1", "2"), /needs -p\/--priority or -t\/--tags/);
+  assert.deepEqual(tdo("ls", "--json").json().map((item) => item.title), ["one", "two"]);
+});
+
 test("ids are per project; other projects are reached by name or key", () => {
   const tdo = harness();
   tdo("add", "here one");
