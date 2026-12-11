@@ -54,6 +54,32 @@ test("add, list, edit, close, and export round-trip", () => {
   assert.equal(tdo("add", "from an agent", "--source", "claude", "--json").json().source, "claude");
 });
 
+test("log prints an item's history newest first, and show includes recent events", () => {
+  const tdo = harness();
+  tdo("add", "history item", "!high");
+  tdo("edit", "1", "--title", "renamed history item", "-p", "urgent");
+  tdo("start", "1");
+  tdo("done", "1", "-m", "shipped it");
+
+  const log = tdo("log", "1").out.split("\n");
+  assert.equal(log[0], "#1 renamed history item");
+  assert.match(log[1], /^ {2}\d{4}-\d{2}-\d{2} \d{2}:\d{2} {2}status {4}doing -> done {2}shipped it$/);
+  assert.match(log[2], /status {4}open -> doing$/);
+  assert.match(log[3], /priority {2}high -> urgent$/);
+  assert.match(log[4], /title\s+history item -> renamed history item$/);
+  assert.match(log[5], /priority {2}set high$/);
+  assert.match(log[6], /created\s+created \(open\)$/);
+
+  const events = tdo("log", "1", "--json").json();
+  assert.deepEqual(events.map((event) => event.kind), ["status", "status", "priority", "title", "priority", "created"]);
+  assert.equal(events[0].note, "shipped it");
+
+  const shown = tdo("show", "1", "--json").json();
+  assert.equal(shown.events.length, 5, "show keeps the five most recent events");
+  assert.equal(shown.events[0].kind, "status");
+  assert.match(tdo("show", "1").out, /history:\n {2}\d{4}-\d{2}-\d{2} \d{2}:\d{2} {2}status {4}doing -> done {2}shipped it\n/);
+});
+
 test("edit removes tags with ~tag and handles -t=… without creating '=' tags", () => {
   const tdo = harness();
   tdo("add", "tagged", "-t", "foo,bar");
@@ -225,17 +251,17 @@ test("migrate previews and upgrades a v1 database", async () => {
   const tdo = (...argv) => { const out = []; run(argv, { out: (text) => out.push(text), cwd: dir, env }); return out.join("\n"); };
 
   const dry = tdo("migrate", "--dry-run");
-  assert.match(dry, /would upgrade schema v1 -> v5/);
+  assert.match(dry, /would upgrade schema v1 -> v6/);
   assert.match(dry, /b {2}#2 -> #1 {2}other/);
   assert.match(dry, /a {2}#3 -> #2 {2}second/);
   assert.doesNotMatch(dry, /#1 -> #1/);
   assert.deepEqual(fs.readdirSync(dir).filter((name) => name.includes("backup")), [], "dry run writes nothing");
 
   const done = tdo("migrate");
-  assert.match(done, /upgraded schema v1 -> v5/);
+  assert.match(done, /upgraded schema v1 -> v6/);
   assert.match(done, /backup: .*tdo\.db\.v1-backup-/);
   assert.match(tdo("show", "2"), /^#2 second/);
-  assert.match(tdo("migrate"), /already at schema v5/);
+  assert.match(tdo("migrate"), /already at schema v6/);
 });
 
 test("ls -a groups by project, most urgent first, capped per project", () => {

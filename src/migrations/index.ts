@@ -5,8 +5,9 @@ import { SCHEMA_V2, migrateFromV1 } from "./v2.ts";
 import { migrateToV3, planNoteExtraction as countBodyNotes } from "./v3.ts";
 import { migrateToV4 } from "./v4.ts";
 import { migrateToV5 } from "./v5.ts";
+import { migrateToV6 } from "./v6.ts";
 
-export const SCHEMA = 5;
+export const SCHEMA = 6;
 
 /** One row per item in a v1 -> v2 id mapping (including unchanged numbers). */
 export type IdChange = { project: string; from: number; to: number; title: string };
@@ -59,6 +60,7 @@ const migrations: readonly MigrationStep[] = [
   { from: 2, to: 3, apply: migrateToV3, notes: countBodyNotes },
   { from: 3, to: 4, apply: migrateToV4 },
   { from: 4, to: 5, apply: migrateToV5 },
+  { from: 5, to: 6, apply: migrateToV6 },
 ];
 
 function rejectNewer(version: number, target: number): void {

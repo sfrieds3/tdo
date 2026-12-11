@@ -127,7 +127,8 @@ Use `@v0.2.3` to pin an exact release, or a local path (`"~/code/tdo"`) while ha
 | `tdo add <title…> [-p PRIO] [-t TAGS] [-b BODY] [-f PATH[:LINE]]` | Add an item. `!prio` and `#tag` in the title work too. |
 | `tdo` | In a terminal with [fzf](https://github.com/junegunn/fzf): [browse and act on items](#browser). Otherwise the same as `tdo ls`. |
 | `tdo ls [-a] [-s STATUS] [-t TAGS] [-p PRIO] [-q TEXT] [-n N] [--sort KEY] [--reverse]` | List items. Defaults to active (`open` + `doing`) in this project. `-a` [groups by project](#all-projects); `--sort` reorders and `--reverse` flips it (or the default order). |
-| `tdo show [id]` | Full details, including the body, notes, and issue links. |
+| `tdo show [id]` | Full details, including the body, notes, issue links, and recent history. |
+| `tdo log [id]` | An item's history, newest first: status, priority, and title changes with timestamps and any status note. `--json` prints the events. |
 | `tdo edit [id] [--title T] [-p PRIO] [-t +add,~remove] [-b BODY] [-f REF]` | Change an item. `~tag` removes a tag (quote it when it comes first: `-t '~old'`; `--tags=-old` also works). With no flags, opens the title and body in `$VISUAL` / `$EDITOR`. |
 | `tdo start` / `done` / `drop` / `reopen [id…] [-m NOTE]` | Change status; save the optional note separately from the body. |
 | `tdo note [id] <text…>` | Add a note without changing status. |
@@ -407,11 +408,11 @@ The result then goes through `aliases` in the [config file](#configuration), so 
 
 The database lives at `$XDG_DATA_HOME/tdo/tdo.db` — `~/.local/share/tdo/tdo.db` by default, on macOS too. Set `db` in the config file or `TDO_DB` to put it elsewhere. It is plain SQLite in WAL mode, so `sqlite3 ~/.local/share/tdo/tdo.db` works for ad-hoc queries.
 
-Schema: `projects` has a UUID `id` and the project `key`; `items` is keyed by `(project_id, id)`, where `id` is the per-project number; `tags`, `notes`, and `links` reference that pair. Full-text search lives in `items_fts`, kept in sync by triggers and covering notes as well as titles and bodies. Schema v3 includes `link_ops`, which stores the durable lifecycle queue; item edits, notes, and status transitions enqueue operations atomically with the local change. Schema v4 adds `links.labels`, the labels tdo applied to each issue. Schema v5 adds `trash`: `tdo rm` saves the item's row, tags, notes, and links there as JSON (keyed by `(project_id, item_id)`) and removes it from `items`, so nothing is destroyed until you purge it. Queued tracker operations are discarded with the item, so `tdo restore` brings back the link but not its pending operations. `tdo prune` uses the same trash table for old done/dropped items; `--purge` deletes them without saving a trash entry.
+Schema: `projects` has a UUID `id` and the project `key`; `items` is keyed by `(project_id, id)`, where `id` is the per-project number; `tags`, `notes`, and `links` reference that pair. Full-text search lives in `items_fts`, kept in sync by triggers and covering notes as well as titles and bodies. Schema v3 includes `link_ops`, which stores the durable lifecycle queue; item edits, notes, and status transitions enqueue operations atomically with the local change. Schema v4 adds `links.labels`, the labels tdo applied to each issue. Schema v5 adds `trash`: `tdo rm` saves the item's row, tags, notes, and links there as JSON (keyed by `(project_id, item_id)`) and removes it from `items`, so nothing is destroyed until you purge it. Queued tracker operations are discarded with the item, so `tdo restore` brings back the link but not its pending operations. `tdo prune` uses the same trash table for old done/dropped items; `--purge` deletes them without saving a trash entry. Schema v6 adds `events`, the append-only per-item history of creation and status, priority, and title changes that `tdo log` prints and `tdo show` summarizes.
 
 ### Upgrading for notes and GitHub issues
 
-**Compatibility break:** this release uses schema v5 and SSH RPC v9. Update tdo on both the caller and database host to the same release before using an SSH database. Old helpers fail the protocol check; after updating the helper, an existing older remote database still requires an explicit `tdo migrate`. Local databases upgrade automatically on open, with a backup; use the commands below to preview first:
+**Compatibility break:** this release uses schema v6 and SSH RPC v10. Update tdo on both the caller and database host to the same release before using an SSH database. Old helpers fail the protocol check; after updating the helper, an existing older remote database still requires an explicit `tdo migrate`. Local databases upgrade automatically on open, with a backup; use the commands below to preview first:
 
 ```sh
 tdo migrate --dry-run
@@ -419,9 +420,9 @@ tdo migrate
 # For a remote database, use its configured target or pass --db to both commands.
 ```
 
-The v2→v3 migration preserves per-project ids, creates note/link tables, and rebuilds full-text search. It extracts recognized trailing legacy status-note blocks from item bodies into notes, leaving the remaining body intact. The dry-run reports how many notes would move. Notes now appear separately in item JSON (`notes`) rather than being appended to `body`; item JSON also includes `links`. The database records whether an item was created by a human for future auto-filing safeguards. The v3→v4 migration only adds the `links.labels` column; existing links start with no label record. The v4→v5 migration only adds the empty `trash` table; existing items are untouched.
+The v2→v3 migration preserves per-project ids, creates note/link tables, and rebuilds full-text search. It extracts recognized trailing legacy status-note blocks from item bodies into notes, leaving the remaining body intact. The dry-run reports how many notes would move. Notes now appear separately in item JSON (`notes`) rather than being appended to `body`; item JSON also includes `links`. The database records whether an item was created by a human for future auto-filing safeguards. The v3→v4 migration only adds the `links.labels` column; existing links start with no label record. The v4→v5 migration only adds the empty `trash` table; existing items are untouched. The v5→v6 migration only adds the empty `events` table; history starts with the first change recorded after the upgrade, and existing notes remain as they were.
 
-Backups are created beside the database on the machine storing it. To roll back, restore the pre-upgrade backup and use the older tdo release; older versions cannot read schema v3, v4, or v5. Do not point an older caller at the upgraded database.
+Backups are created beside the database on the machine storing it. To roll back, restore the pre-upgrade backup and use the older tdo release; older versions cannot read schema v3, v4, v5, or v6. Do not point an older caller at the upgraded database.
 
 ### Upgrading from 0.1.x
 
@@ -438,7 +439,7 @@ Items are renumbered per project in their original order, so the oldest item in 
 
 ### SSH remote database
 
-Install a compatible version of `tdo` and Node 22.18+ on the server. The remote noninteractive shell must find `tdo` on `PATH`; use the same tdo release on both ends. Unlimited list/export support was introduced in RPC protocol v2, structured notes and issue filing in v3, lifecycle queues in v4, consent-aware automatic filing in v5, tag/label sync in v6, inbound issue pull in v7, trash operations in v8, and pruning in v9. This release requires v9: upgrade both ends together. Older helpers are rejected rather than allowed to silently apply the old row ceiling. Configure SSH keys/agent, host keys, and any jump hosts with your normal SSH setup first. No daemon, database file synchronization, or network-mounted SQLite file is needed.
+Install a compatible version of `tdo` and Node 22.18+ on the server. The remote noninteractive shell must find `tdo` on `PATH`; use the same tdo release on both ends. Unlimited list/export support was introduced in RPC protocol v2, structured notes and issue filing in v3, lifecycle queues in v4, consent-aware automatic filing in v5, tag/label sync in v6, inbound issue pull in v7, trash operations in v8, pruning in v9, and item history in v10. This release requires v10: upgrade both ends together. Older helpers are rejected rather than allowed to silently apply the old row ceiling. Configure SSH keys/agent, host keys, and any jump hosts with your normal SSH setup first. No daemon, database file synchronization, or network-mounted SQLite file is needed.
 
 ```sh
 tdo db use 'ssh://you@backlog-host/home/you/.local/share/tdo/tdo.db'

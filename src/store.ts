@@ -7,8 +7,8 @@ import { isIP } from "node:net";
 import * as core from "./core.ts";
 import * as queue from "./link-ops.ts";
 
-// v2 adds unbounded lists; v3 adds notes/filing; v4 adds lifecycle queues; v5 adds auto intent/awaiting filters; v6 adds synced labels; v7 adds inbound issue pull; v8 adds the trash; v9 adds pruning.
-export const RPC_VERSION = 9;
+// v2 adds unbounded lists; v3 adds notes/filing; v4 adds lifecycle queues; v5 adds auto intent/awaiting filters; v6 adds synced labels; v7 adds inbound issue pull; v8 adds the trash; v9 adds pruning; v10 adds item history.
+export const RPC_VERSION = 10;
 export const MAX_RPC_BYTES = 8 * 1024 * 1024;
 export const SSH_TIMEOUT_MS = 20_000;
 
@@ -25,6 +25,7 @@ const operations = {
   findItem: core.findItem,
   getItem: core.getItem,
   getItemByNumber: core.getItemByNumber,
+  listEvents: core.listEvents,
   updateItem: core.updateItem,
   setStatus: core.setStatus,
   addNote: core.addNote,
@@ -147,7 +148,7 @@ const outcome: Validator = (v) => object({ ok: (x) => x === true, externalId: st
 const validators: Record<Operation, Validator[]> = {
   leaseLinkOps: [key, string, string, optional(object({ destination: string, externalId: nullable(string), url: nullable(string), createdAt: string }))], nextLinkOp: [key, string, string], ackOp: [key, string, string, integer, optional(strings)], failOp: [key, string, string, integer, boolean, string], releaseLinkOps: [key, string, string, optional(object({ destination: string, externalId: nullable(string), url: nullable(string), createdAt: string }))], retryLinkOps: [string],
   listLinkedItems: [string],
-  addItem: [newItem, optional(autoIntent)], listItems: [optional(filter)], findItem: [string, string], getItem: [key], getItemByNumber: [string, integer],
+  addItem: [newItem, optional(autoIntent)], listItems: [optional(filter)], findItem: [string, string], getItem: [key], getItemByNumber: [string, integer], listEvents: [key, optional(limit)],
   updateItem: [key, patch, optional(autoIntent)], setStatus: [key, oneOf(core.STATUSES), optional(nullable(string)), optional(boolean)], addNote: [key, string], deleteItem: [key], countActive: [string],
   findTrashItem: [string, string], listTrash: [optional(string)], restoreItem: [key], purgeItem: [key], purgeTrash: [optional(string)], prunableItems: [string, optional(string)], pruneItems: [pruneOptions],
   getLink: [key, string], claimLinkCreate: [key, string, string, oneOf(["create", "force"])], finishLinkCreate: [key, string, string, outcome, optional(boolean)],
@@ -183,6 +184,7 @@ const number: Validator = (v) => typeof v === "number" && Number.isFinite(v) && 
 const array = (test: Validator): Validator => (v) => Array.isArray(v) && v.every(test);
 const note = object({ seq: integer, status: nullable(oneOf(core.STATUSES)), body: string, createdAt: string });
 const link = object({ provider: string, destination: string, state: oneOf(core.LINK_STATES), externalId: nullable(string), url: nullable(string), error: nullable(string), claimedAt: nullable(string), createdAt: string, syncedAt: nullable(string), labels: nullable(strings), queued: number, attention: number, syncError: nullable(string) });
+const event = object({ seq: integer, kind: oneOf(core.EVENT_KINDS), from: nullable(string), to: nullable(string), note: nullable(string), createdAt: string });
 const itemFields = { id: integer, projectId: string, project: string, title: string, body: nullable(string), priority, status: oneOf(core.STATUSES), tags: strings, fileRef: nullable(string), source: nullable(string), sessionId: nullable(string), host: nullable(string), createdAt: string, updatedAt: string, closedAt: nullable(string), notes: array(note), links: array(link) };
 const item = object(itemFields);
 const trashedItem = object({ ...itemFields, deletedAt: string });
@@ -192,7 +194,7 @@ const op = object({ seq: integer, op: oneOf(["update", "close", "reopen", "comme
 const resultValidators: Record<Operation, Validator> = {
   leaseLinkOps: boolean, nextLinkOp: nullable(op), ackOp: boolean, failOp: boolean, releaseLinkOps: boolean, retryLinkOps: number,
   listLinkedItems: array(item),
-  addItem: item, listItems: array(item), findItem: item, getItem: nullable(item), getItemByNumber: nullable(item), updateItem: item, setStatus: item, addNote: item, deleteItem: item,
+  addItem: item, listItems: array(item), findItem: item, getItem: nullable(item), getItemByNumber: nullable(item), listEvents: array(event), updateItem: item, setStatus: item, addNote: item, deleteItem: item,
   findTrashItem: trashedItem, listTrash: array(trashedItem), restoreItem: item, purgeItem: trashedItem, purgeTrash: number, prunableItems: array(item), pruneItems: pruneResult,
   getLink: nullable(link), claimLinkCreate: object({ token: optional(string), link }), finishLinkCreate: nullable(link), expireStaleClaims: (v) => typeof v === "number",
   attachLink: link, detachLink: nullable(link), listLinkedIssueIds: array(string), importIssue: item, applyInbound: item, countLinks: linkCounts,
