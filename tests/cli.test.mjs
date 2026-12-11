@@ -13,12 +13,15 @@ const PROJECT = "github.com/example/widgets";
 function harness(extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tdo-cli-"));
   const env = { TDO_DB: path.join(dir, "tdo.db"), TDO_PROJECT: PROJECT, XDG_CONFIG_HOME: path.join(dir, "config") };
-  return (...argv) => {
+  const tdo = (...argv) => {
     const out = [];
     const err = [];
     const code = run(argv, { out: (text) => out.push(text), err: (text) => err.push(text), cwd: dir, env, ...extra });
     return { code, out: out.join("\n"), err: err.join("\n"), json: () => JSON.parse(out.join("\n")) };
   };
+  tdo.dir = dir;
+  tdo.env = env;
+  return tdo;
 }
 
 test("add, list, edit, close, and export round-trip", () => {
@@ -121,6 +124,67 @@ test("restore brings back every id given and prints one line each", () => {
   assert.match(tdo("restore", "1", "2").out, /restored #1 {2}normal {2}first\nrestored #2 {2}normal {2}second/);
   assert.deepEqual(tdo("trash", "--json").json(), []);
   assert.deepEqual(tdo("ls", "--json").json().map((item) => item.id), [1, 2]);
+});
+
+test("prune backs up old closed items before archiving them and never touches open ones", () => {
+  const tdo = harness();
+  tdo("add", "old done");
+  tdo("done", "1");
+  tdo("add", "old dropped");
+  tdo("drop", "2");
+  tdo("add", "still open");
+
+  const preview = tdo("prune", "--before", "2999-01-01", "--dry-run", "--json").json();
+  assert.equal(preview.matched, 2);
+  assert.equal(preview.pruned, 0);
+  assert.equal(preview.dryRun, true);
+  assert.deepEqual(tdo("trash", "--json").json(), [], "a dry run removes nothing");
+
+  const result = tdo("prune", "--before", "2999-01-01", "--json").json();
+  assert.equal(result.matched, 2);
+  assert.equal(result.pruned, 2);
+  assert.equal(result.backup, null);
+  assert.deepEqual(result.items.map((item) => item.title).sort(), ["old done", "old dropped"]);
+  assert.deepEqual(tdo("ls", "--json").json().map((item) => item.id), [3]);
+  assert.equal(tdo("trash", "--json").json().length, 2);
+  assert.equal(tdo("prune", "--before", "2999-01-01", "--json").json().matched, 0);
+});
+
+test("prune writes a JSON backup file before removing and reports counts", () => {
+  const tdo = harness();
+  tdo("add", "keep me !high #ci");
+  tdo("note", "1", "a note worth keeping");
+  tdo("done", "1");
+  const backup = path.join(tdo.dir, "prune-backup.json");
+  const out = tdo("prune", "--before", "2999-01-01", "--backup", backup).out;
+  assert.match(out, /pruned 1 item closed before .* \(restore with tdo restore\)\./);
+  assert.match(out, new RegExp(`backup: ${backup.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+  const saved = JSON.parse(fs.readFileSync(backup, "utf8"));
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].title, "keep me");
+  assert.deepEqual(saved[0].notes.map((note) => note.body), ["a note worth keeping"]);
+  assert.equal(tdo("trash", "--json").json()[0].title, "keep me");
+});
+
+test("prune prints its JSON backup to stdout when no file is given", () => {
+  const tdo = harness();
+  tdo("add", "printed backup");
+  tdo("done", "1");
+  const out = tdo("prune", "--before", "2999-01-01").out;
+  assert.match(out, /"title": "printed backup"/);
+  assert.match(out, /pruned 1 item closed before/);
+});
+
+test("prune --purge deletes permanently and --before accepts relative spans", () => {
+  const tdo = harness();
+  tdo("add", "gone for good");
+  tdo("done", "1");
+  assert.equal(tdo("prune", "--before", "30d", "--json").json().matched, 0, "an item closed now is newer than a 30-day cutoff");
+  const result = tdo("prune", "--before", "2999-01-01", "--purge", "--json").json();
+  assert.equal(result.pruned, 1);
+  assert.equal(result.purge, true);
+  assert.deepEqual(tdo("trash", "--json").json(), []);
+  assert.deepEqual(tdo("ls", "-s", "all", "--json").json(), []);
 });
 
 test("show rejects a second id even when the first item is trashed", () => {

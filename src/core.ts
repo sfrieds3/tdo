@@ -1196,18 +1196,23 @@ function trashedItem(entry: TrashEntry, key: ItemKey): TrashedItem {
   return { ...toItem(itemRow, notes, links), deletedAt: entry.deletedAt };
 }
 
+/** Saves an item and everything it owns in the trash, then removes the live row. Caller owns the transaction. */
+function moveToTrash(db: DatabaseSync, item: Item): void {
+  const snapshot: TrashSnapshot = {
+    item: db.prepare("SELECT * FROM items WHERE project_id = ? AND id = ?").get(item.projectId, item.id) as Record<string, string | number | null>,
+    tags: (db.prepare("SELECT tag FROM tags WHERE project_id = ? AND item_id = ? ORDER BY tag").all(item.projectId, item.id) as { tag: string }[]).map((row) => row.tag),
+    notes: db.prepare("SELECT seq, status, body, created_at FROM notes WHERE project_id = ? AND item_id = ? ORDER BY seq").all(item.projectId, item.id) as NoteRow[],
+    links: db.prepare("SELECT * FROM links WHERE project_id = ? AND item_id = ? ORDER BY provider").all(item.projectId, item.id) as LinkRow[],
+  };
+  db.prepare("INSERT OR REPLACE INTO trash (project_id, item_id, deleted_at, data) VALUES (?, ?, ?, ?)").run(item.projectId, item.id, now(), JSON.stringify(snapshot));
+  db.prepare("DELETE FROM items WHERE project_id = ? AND id = ?").run(item.projectId, item.id);
+}
+
 /** Moves an item (with its tags, notes, and links) to the trash instead of destroying it. */
 export function deleteItem(db: DatabaseSync, key: ItemKey): Item {
   return transaction(db, () => {
     const item = requireItem(db, key);
-    const snapshot: TrashSnapshot = {
-      item: db.prepare("SELECT * FROM items WHERE project_id = ? AND id = ?").get(item.projectId, item.id) as Record<string, string | number | null>,
-      tags: (db.prepare("SELECT tag FROM tags WHERE project_id = ? AND item_id = ? ORDER BY tag").all(item.projectId, item.id) as { tag: string }[]).map((row) => row.tag),
-      notes: db.prepare("SELECT seq, status, body, created_at FROM notes WHERE project_id = ? AND item_id = ? ORDER BY seq").all(item.projectId, item.id) as NoteRow[],
-      links: db.prepare("SELECT * FROM links WHERE project_id = ? AND item_id = ? ORDER BY provider").all(item.projectId, item.id) as LinkRow[],
-    };
-    db.prepare("INSERT OR REPLACE INTO trash (project_id, item_id, deleted_at, data) VALUES (?, ?, ?, ?)").run(item.projectId, item.id, now(), JSON.stringify(snapshot));
-    db.prepare("DELETE FROM items WHERE project_id = ? AND id = ?").run(item.projectId, item.id);
+    moveToTrash(db, item);
     return item;
   });
 }
@@ -1276,6 +1281,78 @@ export function purgeTrash(db: DatabaseSync, project?: string): number {
       ? db.prepare("DELETE FROM trash").run()
       : db.prepare("DELETE FROM trash WHERE project_id IN (SELECT id FROM projects WHERE key = ?)").run(project);
     return Number(result.changes);
+  });
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+export const DEFAULT_PRUNE_DAYS = 90;
+
+/**
+ * Turns `--before` into an ISO cutoff: `YYYY-MM-DD` (midnight UTC) or a relative span such as
+ * `30d` or `2w`. The default is 90 days before `reference`. Closed items strictly before it match.
+ */
+export function parseBeforeDate(value: string | undefined, reference: Date = new Date()): string {
+  if (value === undefined || !value.trim()) return new Date(reference.getTime() - DEFAULT_PRUNE_DAYS * DAY_MS).toISOString();
+  const text = value.trim();
+  const relative = /^(\d+)([dw])$/i.exec(text);
+  if (relative) {
+    const amount = Number(relative[1]);
+    const days = relative[2]!.toLowerCase() === "w" ? amount * 7 : amount;
+    return new Date(reference.getTime() - days * DAY_MS).toISOString();
+  }
+  const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (date) {
+    const [year, month, day] = [Number(date[1]), Number(date[2]), Number(date[3])];
+    const parsed = new Date(Date.UTC(year, month - 1, day));
+    if (parsed.getUTCFullYear() !== year || parsed.getUTCMonth() !== month - 1 || parsed.getUTCDate() !== day) throw new Error(`invalid date: ${JSON.stringify(value)}; use YYYY-MM-DD or a relative span like 30d.`);
+    return parsed.toISOString();
+  }
+  throw new Error(`invalid date: ${JSON.stringify(value)}; use YYYY-MM-DD or a relative span like 30d.`);
+}
+
+/** Done or dropped items closed strictly before `before`; open and doing items never match. */
+export function prunableItems(db: DatabaseSync, before: string, project?: string): Item[] {
+  return listItems(db, { project, status: "closed", limit: 0 })
+    .filter((item) => item.closedAt !== null && item.closedAt < before);
+}
+
+export type PruneOptions = { before: string; project?: string; purge?: boolean; dryRun?: boolean };
+export type PruneResult = {
+  before: string;
+  /** Null when pruning spans every project. */
+  project: string | null;
+  dryRun: boolean;
+  purge: boolean;
+  /** Closed items that matched the cutoff. */
+  matched: number;
+  /** Items actually removed (0 for a dry run). */
+  pruned: number;
+  /** A full backup of the matched items, captured before removal. */
+  items: Item[];
+};
+
+/**
+ * Archives done/dropped items closed before the cutoff. By default they go to the trash (so
+ * `tdo restore` still works); `purge` deletes them permanently. A dry run only reports them.
+ */
+export function pruneItems(db: DatabaseSync, options: PruneOptions): PruneResult {
+  return transaction(db, () => {
+    const items = prunableItems(db, options.before, options.project);
+    if (!options.dryRun) {
+      for (const item of items) {
+        if (options.purge) db.prepare("DELETE FROM items WHERE project_id = ? AND id = ?").run(item.projectId, item.id);
+        else moveToTrash(db, item);
+      }
+    }
+    return {
+      before: options.before,
+      project: options.project ?? null,
+      dryRun: !!options.dryRun,
+      purge: !!options.purge,
+      matched: items.length,
+      pruned: options.dryRun ? 0 : items.length,
+      items,
+    };
   });
 }
 

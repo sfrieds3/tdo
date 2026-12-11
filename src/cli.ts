@@ -44,6 +44,7 @@ import {
   loadConfig,
   NotFoundError,
   type IdChange,
+  parseBeforeDate,
   parseQuickAdd,
   parseStatusFilter,
   projectFromKey,
@@ -87,6 +88,11 @@ usage:
                             this project's trash (-a: every project)
   tdo trash [-a]            list trashed items
   tdo restore [id]          put a trashed item back
+  tdo prune [--before DATE] [--project KEY] [--dry-run] [--purge] [--backup FILE]
+                            archive done/dropped items closed before DATE
+                            (default: 90 days ago; DATE is YYYY-MM-DD or e.g. 30d);
+                            prints a JSON backup, then moves them to the trash
+                            (--purge: delete permanently). Never touches open items.
   tdo push [id...] [--attach URL | --force | --detach]
                             file items as GitHub issues (see tdo tracker)
   tdo sync [--retry]        drain saved tracker operations for this project
@@ -179,6 +185,8 @@ const OPTIONS = {
   force: { type: "boolean" },
   detach: { type: "boolean" },
   purge: { type: "boolean" },
+  before: { type: "string" },
+  backup: { type: "string" },
   yes: { type: "boolean", short: "y" },
   help: { type: "boolean", short: "h" },
 } as const;
@@ -844,6 +852,27 @@ export function run(argv: string[], io: Io): number {
       case "restore": {
         const restored = trashTargets().map((entry) => db.call("restoreItem", entry));
         emit(restored.length === 1 ? restored[0] : restored, restored.map((item) => `restored ${formatItemLine(item, { color })}`).join("\n"));
+        return 0;
+      }
+      case "prune": {
+        if (args.length) throw new UsageError("usage: tdo prune [--before DATE] [--project KEY] [--dry-run] [--purge] [--backup FILE]");
+        const before = parseBeforeDate(values.before);
+        const scope = all ? undefined : project().key;
+        const candidates = db.call("prunableItems", before, scope);
+        const backupText = JSON.stringify(candidates, null, 2);
+        const backupPath = values.backup ? path.resolve(cwd, values.backup) : undefined;
+        // Write or print the backup before anything is removed, so a failed write leaves the backlog intact.
+        if (backupPath) fs.writeFileSync(backupPath, `${backupText}\n`);
+        else if (!json && candidates.length) io.out(backupText);
+        const result = values["dry-run"]
+          ? { before, project: scope ?? null, dryRun: true, purge: !!values.purge, matched: candidates.length, pruned: 0, items: candidates }
+          : db.call("pruneItems", { before, project: scope, purge: !!values.purge, dryRun: false });
+        const where = scope ?? "all projects";
+        const summary = result.matched === 0
+          ? `nothing to prune before ${before} in ${where}.`
+          : `${result.dryRun ? (result.purge ? "would permanently delete" : "would prune") : (result.purge ? "permanently deleted" : "pruned")} ${result.matched} item${result.matched === 1 ? "" : "s"} closed before ${before} in ${where}${result.purge ? "" : " (restore with tdo restore)"}.`;
+        if (json) emit({ ...result, backup: backupPath ?? null }, summary);
+        else io.out(`${summary}${backupPath ? `\nbackup: ${backupPath}` : ""}`);
         return 0;
       }
       case "count": {
