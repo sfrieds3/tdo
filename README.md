@@ -51,7 +51,7 @@ Without `just`: `ln -s ~/code/tdo/src/bin.mjs ~/.local/bin/tdo`.
 
 ### Shell completions
 
-`tdo completion <shell>` prints a completion script for zsh, bash, or fish on stdout (commands, global flags, and item ids and tags completed from your backlog). The script is dependency-free; it shells out to `tdo ls --json` and `tdo tags` with a short timeout, and simply offers nothing if those fail.
+`tdo completion <shell>` prints a completion script for zsh, bash, or fish on stdout. It completes commands, global flags, and item IDs and tags from your backlog. Zsh and fish show short command summaries in their completion menus; Bash completes command names without descriptions. The script is dependency-free; it shells out to `tdo ls --json` and `tdo tags` with a short timeout, and simply offers nothing if those fail.
 
 ```sh
 # zsh: load compinit first, then for this session

@@ -6,12 +6,43 @@
 export const COMPLETION_SHELLS = ["zsh", "bash", "fish"] as const;
 export type CompletionShell = (typeof COMPLETION_SHELLS)[number];
 
-/** Subcommands offered at the first position; keep in step with the CLI's command dispatch. */
-const COMMANDS = [
-  "add", "ls", "show", "edit", "start", "done", "drop", "reopen", "note", "rm", "push", "sync",
-  "tracker", "pick", "work", "count", "tags", "projects", "project", "paths", "skill", "db",
-  "migrate", "export", "browse", "completion", "help",
-];
+/** Public subcommands and short, shell-safe summaries; keep in step with the CLI help. */
+const COMMANDS = {
+  add: "Add a backlog item",
+  ls: "List backlog items",
+  show: "Show item details",
+  log: "Show item history",
+  edit: "Edit an item",
+  start: "Mark items as in progress",
+  done: "Mark items as done",
+  drop: "Drop items without completing them",
+  reopen: "Reopen closed items",
+  note: "Add a note to an item",
+  merge: "Fold duplicate items into a keeper",
+  rm: "Move an item to the trash",
+  trash: "List trashed items",
+  restore: "Restore an item from the trash",
+  mv: "Move an item to another project",
+  prune: "Archive old closed items",
+  push: "File items as GitHub issues",
+  sync: "Sync items with GitHub",
+  tracker: "Manage issue tracker approval",
+  pick: "Pick item refs with fzf",
+  work: "Open an item in a Rex worktree tab",
+  count: "Summarize open items",
+  tags: "List or rename tags",
+  projects: "List projects and active item counts",
+  project: "Show the current project key",
+  paths: "Show database and config paths",
+  skill: "Install the agent skill",
+  db: "Configure or check the database",
+  migrate: "Upgrade an older database",
+  export: "Export items as JSON or Markdown",
+  import: "Import items from JSON or Markdown",
+  browse: "Browse and act on items interactively",
+  completion: "Print a shell completion script",
+  help: "Show command help",
+};
 
 /** Commands whose arguments are item refs, so completions can offer ids and tags. */
 const ITEM_COMMANDS = ["show", "edit", "start", "done", "drop", "reopen", "note", "rm", "push"];
@@ -26,7 +57,6 @@ const ZSH = `#compdef tdo
 # Or save it on your fpath as _tdo (after compinit):
 #   tdo completion zsh > "\${fpath[1]}/_tdo"
 
-_tdo_commands=(${COMMANDS.join(" ")})
 _tdo_flags=(--db --project -C --json --no-sync --no-float --all -a --help -h)
 _tdo_item_commands=(${ITEM_COMMANDS.join(" ")})
 _tdo_tag_commands=(${TAG_COMMANDS.join(" ")})
@@ -60,7 +90,8 @@ _tdo() {
     if [[ $cur == -* ]]; then
       compadd -- "\${_tdo_flags[@]}"
     else
-      compadd -- "\${_tdo_commands[@]}"
+      local -a subcommands=(${Object.entries(COMMANDS).map(([name, summary]) => `'${name}:${summary}'`).join("\n                            ")})
+      _describe -t commands 'tdo command' subcommands
     fi
     return
   fi
@@ -91,7 +122,7 @@ const BASH = `# tdo shell completion for bash.
 # Or save it where bash-completion looks:
 #   tdo completion bash > ~/.local/share/bash-completion/completions/tdo
 
-_tdo_commands="${COMMANDS.join(" ")}"
+_tdo_commands="${Object.keys(COMMANDS).join(" ")}"
 _tdo_flags="--db --project -C --json --no-sync --no-float --all -a --help -h"
 
 # Run tdo with a short timeout when one is available; print nothing on failure.
@@ -178,7 +209,7 @@ function __tdo_tags
 end
 
 complete -c tdo -f
-complete -c tdo -n '__fish_use_subcommand' -a '${COMMANDS.join(" ")}'
+${Object.entries(COMMANDS).map(([name, summary]) => `complete -c tdo -n '__fish_use_subcommand' -a '${name}' -d '${summary}'`).join("\n")}
 complete -c tdo -s h -l help -d 'Show help'
 complete -c tdo -l db -r -d 'Database target'
 complete -c tdo -l project -r -d 'Project key'
