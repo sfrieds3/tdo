@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.14.0](https://github.com/sfrieds3/tdo/compare/v0.13.0...v0.14.0) (2026-12-11)
+
+
+### Features
+
+* add item due dates and ls --overdue ([e46dbad](https://github.com/sfrieds3/tdo/commit/e46dbad8a595adc6942df6e3b5b4e72096e0addb))
+* **cli:** add --sort and --reverse to tdo ls ([b35ca01](https://github.com/sfrieds3/tdo/commit/b35ca01bdaadc1aae3149bd26073a676bfe0ed87))
+* **cli:** add a trash table and tdo restore ([0ba9c2d](https://github.com/sfrieds3/tdo/commit/0ba9c2d4d47c92d73078779cfa82e5d320831965))
+* **cli:** add tag rename ([e1a16c5](https://github.com/sfrieds3/tdo/commit/e1a16c5d131e27d82cca978abd9e4294299aae71))
+* **cli:** add tdo import for JSON and Markdown exports ([447197b](https://github.com/sfrieds3/tdo/commit/447197b20ad19e5cadb872b6157bc3cff7bae1e0))
+* **cli:** add tdo merge to fold duplicates into one ([917547a](https://github.com/sfrieds3/tdo/commit/917547a86cceb614c861e73961eb8f242220c789))
+* **cli:** add tdo mv ([e1ba043](https://github.com/sfrieds3/tdo/commit/e1ba043ae1ff459ef10bf52b54ee1af36b5f04b5))
+* **cli:** add tdo prune ([2e779aa](https://github.com/sfrieds3/tdo/commit/2e779aa64b6ba0e1e61d63ac1cf5fd298c54c29a))
+* **cli:** let tdo edit take multiple ids ([2605e09](https://github.com/sfrieds3/tdo/commit/2605e09815f25059e366d28df7c755bef46b9418))
+* **cli:** read the body from stdin ([02123df](https://github.com/sfrieds3/tdo/commit/02123df4c74100f46b73ec66d9a0f8e2ec1255c9))
+* record item history and add tdo log ([0fa6b6b](https://github.com/sfrieds3/tdo/commit/0fa6b6b60f71ae0d682efa7c3a7980e3454fb443))
+
 ## [0.13.0](https://github.com/sfrieds3/tdo/compare/v0.12.0...v0.13.0) (2026-12-11)
 
 
