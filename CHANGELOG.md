@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/sfrieds3/tdo/compare/v0.14.0...v0.15.0) (2026-12-11)
+
+
+### Features
+
+* show command summaries in shell completions ([01bf6d4](https://github.com/sfrieds3/tdo/commit/01bf6d4988a17cebb579cd8849ee7cde364fde6a))
+
 ## [0.14.0](https://github.com/sfrieds3/tdo/compare/v0.13.0...v0.14.0) (2026-12-11)
 
 
