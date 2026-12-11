@@ -50,6 +50,7 @@ import {
   parseStatusFilter,
   projectFromKey,
   requirePriority,
+  requireDueDate,
   resolveProject,
   itemRef,
   issueIdsFor,
@@ -67,21 +68,23 @@ const USAGE = `tdo — per-project backlog for things to fix later
 usage:
   tdo                       in a terminal with fzf: browse and act on items (see keys below);
                             otherwise the same as tdo ls
-  tdo add <title...> [-p PRIO] [-t TAGS] [-b BODY] [-f PATH[:LINE]] [--source NAME]
+  tdo add <title...> [-p PRIO] [-t TAGS] [-b BODY] [-f PATH[:LINE]] [--due DATE] [--source NAME]
                             (inline !high and #tag work too)
   tdo ls [-a] [-s STATUS] [-t TAGS] [-p PRIO] [-q TEXT] [-n N] [--linked] [--awaiting]
-                            [--sort KEY] [--reverse]
+                            [--sort KEY] [--reverse] [--overdue]
                             N items (default ${DEFAULT_LIST_LIMIT}; 0 = all, no row cap)
                             --sort: priority, created, updated, status, id
                             --reverse inverts --sort, or the default listing order without it
                             -a groups by project, N items each (default ${DEFAULT_PER_PROJECT}; 0 = all)
                             ↗gh#42 filed as an issue, ↗… in progress, ↗! needs attention
+                            --overdue: active items due before today
                             truncated results show a notice (stderr with --json)
   tdo show [id]             ids are per project: 3 or #3 here, NAME#3 or KEY#3 elsewhere;
                             a filed item also answers to gh#45 or its issue URL
   tdo log [id]              an item's history (status, priority and title changes), newest first
-  tdo edit [id] [--title T] [-p PRIO] [-t +tag,~tag] [-b BODY] [-f REF]
+  tdo edit [id] [--title T] [-p PRIO] [-t +tag,~tag] [-b BODY] [-f REF] [--due DATE]
                             ~tag removes a tag (quote a leading ~: -t '~tag')
+                            --due takes YYYY-MM-DD or none to clear it
                             no flags: edit title and body in $EDITOR
   tdo start|done|drop|reopen [id...] [-m NOTE]
   tdo note [id] <text...>   add a note without changing status
@@ -183,6 +186,8 @@ const OPTIONS = {
   source: { type: "string" },
   linked: { type: "boolean" },
   awaiting: { type: "boolean" },
+  overdue: { type: "boolean" },
+  due: { type: "string" },
   attach: { type: "string" },
   force: { type: "boolean" },
   detach: { type: "boolean" },
@@ -621,6 +626,7 @@ export function run(argv: string[], io: Io): number {
           tags: [...quick.tags, ...(values.tags ?? [])],
           body: values.body,
           fileRef: values.file,
+          dueDate: values.due === undefined ? undefined : requireDueDate(values.due),
           source,
           sessionId: io.env.TDO_SESSION_ID,
           host: os.hostname().split(".")[0],
@@ -643,6 +649,7 @@ export function run(argv: string[], io: Io): number {
           query: values.query,
           ...(values.linked ? { linked: true } : {}),
           ...(values.awaiting ? { awaiting: true } : {}),
+          ...(values.overdue ? { overdue: true } : {}),
         };
         // Undefined unless asked for, so the default ordering stays exactly as the database returns it.
         const compare = values.sort !== undefined ? bySort(sortOption(values.sort), !!values.reverse) : undefined;
@@ -759,7 +766,7 @@ export function run(argv: string[], io: Io): number {
       }
       case "edit": {
         const target = one();
-        const flagged = [values.title, values.priority, values.body, values.file, values.tags].some((value) => value !== undefined);
+        const flagged = [values.title, values.priority, values.body, values.file, values.tags, values.due].some((value) => value !== undefined);
         if (!flagged) {
           const edit = io.edit ?? editorEdit(io.env);
           if (!edit) throw new UsageError("tdo edit needs flags such as --title or -p when not run in a terminal.");
@@ -782,6 +789,7 @@ export function run(argv: string[], io: Io): number {
           priority: values.priority ? requirePriority(values.priority) : undefined,
           body: values.body,
           fileRef: values.file,
+          dueDate: values.due === undefined ? undefined : requireDueDate(values.due),
           addTags: tags.add,
           removeTags: tags.remove,
         }, intentFor(target.project));

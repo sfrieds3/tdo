@@ -251,17 +251,17 @@ test("migrate previews and upgrades a v1 database", async () => {
   const tdo = (...argv) => { const out = []; run(argv, { out: (text) => out.push(text), cwd: dir, env }); return out.join("\n"); };
 
   const dry = tdo("migrate", "--dry-run");
-  assert.match(dry, /would upgrade schema v1 -> v6/);
+  assert.match(dry, /would upgrade schema v1 -> v7/);
   assert.match(dry, /b {2}#2 -> #1 {2}other/);
   assert.match(dry, /a {2}#3 -> #2 {2}second/);
   assert.doesNotMatch(dry, /#1 -> #1/);
   assert.deepEqual(fs.readdirSync(dir).filter((name) => name.includes("backup")), [], "dry run writes nothing");
 
   const done = tdo("migrate");
-  assert.match(done, /upgraded schema v1 -> v6/);
+  assert.match(done, /upgraded schema v1 -> v7/);
   assert.match(done, /backup: .*tdo\.db\.v1-backup-/);
   assert.match(tdo("show", "2"), /^#2 second/);
-  assert.match(tdo("migrate"), /already at schema v6/);
+  assert.match(tdo("migrate"), /already at schema v7/);
 });
 
 test("ls -a groups by project, most urgent first, capped per project", () => {
@@ -599,4 +599,21 @@ test("the script runs as a CLI with usage-error exit codes", () => {
   const bad = spawnSync(process.execPath, [SCRIPT, "nope"], { env, encoding: "utf8" });
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /tdo: unknown command: nope/);
+});
+
+test("due dates set, edit, clear, show, and filter overdue", () => {
+  const tdo = harness();
+  assert.equal(tdo("add", "old", "--due", "2000-01-01", "--json").json().dueDate, "2000-01-01");
+  tdo("add", "future", "--due", "2999-12-31");
+  tdo("add", "no due");
+  tdo("add", "overdue but closed", "--due", "2000-01-01");
+  tdo("done", "4");
+  assert.deepEqual(tdo("ls", "--overdue", "--json").json().map((item) => item.id), [1]);
+  assert.match(tdo("ls", "--overdue").out, /due 2000-01-01/);
+  assert.match(tdo("show", "1").out, /due: +2000-01-01 \(overdue\)/);
+  assert.match(tdo("ls").out, /future.*due 2999-12-31/);
+  assert.equal(tdo("edit", "2", "--due", "2001-02-03", "--json").json().dueDate, "2001-02-03");
+  assert.equal(tdo("edit", "2", "--due", "none", "--json").json().dueDate, null);
+  assert.throws(() => tdo("add", "bad", "--due", "2026-02-30"), /real calendar date/);
+  assert.throws(() => tdo("edit", "1", "--due", "tomorrow"), /real calendar date/);
 });

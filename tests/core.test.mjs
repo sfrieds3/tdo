@@ -376,11 +376,11 @@ test("prune --purge deletes permanently instead of filling the trash", () => {
 
 test("v4 databases gain an empty trash table", () => {
   const db = tdo.openDb(":memory:");
-  db.exec("DROP TABLE trash; DROP TABLE events; PRAGMA user_version = 4;");
+  db.exec("DROP TABLE trash; DROP TABLE events; ALTER TABLE items DROP COLUMN due_date; PRAGMA user_version = 4;");
   assert.equal(tdo.schemaVersion(db), 4);
   const result = tdo.migrateDb(db);
-  assert.deepEqual([result.from, result.to], [4, 6]);
-  assert.equal(tdo.schemaVersion(db), 6);
+  assert.deepEqual([result.from, result.to], [4, 7]);
+  assert.equal(tdo.schemaVersion(db), 7);
   assert.deepEqual(db.prepare("SELECT name FROM sqlite_schema WHERE name LIKE 'trash%' ORDER BY name").all().map((row) => row.name), ["trash", "trash_deleted"]);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_list(trash)").all().map((row) => [row.table, row.from, row.on_delete]), [["projects", "project_id", "CASCADE"]]);
   db.close();
@@ -417,7 +417,7 @@ test("v1 databases migrate to uuid projects and per-project ids, with a backup",
   assert.deepEqual(tdo.planMigration(preview).map((row) => [row.project, row.from, row.to]), [["a", 1, 1], ["a", 5, 2], ["b", 2, 1]]);
   const result = tdo.migrateDb(preview, dbPath);
   preview.close();
-  assert.deepEqual([result.from, result.to], [1, 6]);
+  assert.deepEqual([result.from, result.to], [1, 7]);
   assert.ok(fs.existsSync(result.backup), "backup written");
   const backup = tdo.openDb(result.backup, { migrate: false });
   assert.equal(tdo.schemaVersion(backup), 1, "backup keeps the old schema");
@@ -456,8 +456,8 @@ test("v6: v4 databases gain the events table and match fresh databases", async (
   ], 4);
   v4.exec(`INSERT INTO projects (id, key, created_at) VALUES ('p', 'a', 'x');
     INSERT INTO items (project_id, id, title, created_at, updated_at) VALUES ('p', 1, 't', 'x', 'x');`);
-  assert.deepEqual(tdo.migrateDb(v4), { from: 4, to: 6, backup: undefined, changes: [] });
-  assert.equal(tdo.schemaVersion(v4), 6);
+  assert.deepEqual(tdo.migrateDb(v4), { from: 4, to: 7, backup: undefined, changes: [] });
+  assert.equal(tdo.schemaVersion(v4), 7);
   assert.equal(v4.prepare("SELECT count(*) AS n FROM events").get().n, 0, "no history is invented");
   const fresh = tdo.openDb(":memory:");
   t.after(() => fresh.close());
@@ -568,7 +568,7 @@ test("future chains advance each step and roll the whole chain back on failure",
   assert.equal(tdo.schemaVersion(fresh), 6);
   const schema = (db) => db.prepare("SELECT type, name, sql FROM sqlite_schema ORDER BY type, name").all();
   assert.deepEqual(schema(fresh), schema(upgraded));
-  assert.equal(tdo.SCHEMA, 6, "the production registry includes v6");
+  assert.equal(tdo.SCHEMA, 7, "the production registry includes v7");
 });
 
 test("missing registry steps roll back earlier steps", async (t) => {
@@ -600,9 +600,9 @@ test("migration rechecks a newer schema under lock instead of downgrading it", a
   const db = tdo.openDb(dbPath, { migrate: false });
   const other = tdo.openDb(dbPath, { migrate: false });
   t.after(() => { db.close(); other.close(); });
-  beforeMigrationLock(db, () => other.exec("PRAGMA user_version = 7"));
-  assert.throws(() => tdo.migrateDb(db, dbPath), /schema v7 is newer/);
-  assert.equal(tdo.schemaVersion(db), 7);
+  beforeMigrationLock(db, () => other.exec("PRAGMA user_version = 8"));
+  assert.throws(() => tdo.migrateDb(db, dbPath), /schema v8 is newer/);
+  assert.equal(tdo.schemaVersion(db), 8);
   assert.equal(db.prepare("SELECT count(*) AS n FROM items").get().n, 3);
 });
 
@@ -613,7 +613,7 @@ test("migration cleans up its redundant backup when another writer finishes firs
   t.after(() => { db.close(); other.close(); });
   beforeMigrationLock(db, () => tdo.migrateDb(other));
   const result = tdo.migrateDb(db, dbPath);
-  assert.deepEqual(result, { from: 6, to: 6, backup: undefined, changes: [] });
+  assert.deepEqual(result, { from: 7, to: 7, backup: undefined, changes: [] });
   assert.deepEqual(fs.readdirSync(path.dirname(dbPath)).filter((name) => name.includes("-backup-")), []);
 });
 
@@ -633,12 +633,12 @@ test("migration computes id changes from data read under the write lock", async 
 test("newer databases are rejected without a backup and failed openDb closes its handle", async (t) => {
   const dbPath = path.join(tempDir(), "newer.db");
   const db = tdo.openDb(dbPath, { migrate: false });
-  db.exec("PRAGMA user_version = 7");
-  assert.throws(() => tdo.migrateDb(db, dbPath), /schema v7 is newer/);
+  db.exec("PRAGMA user_version = 8");
+  assert.throws(() => tdo.migrateDb(db, dbPath), /schema v8 is newer/);
   db.close();
   const { DatabaseSync } = await import("node:sqlite");
   const close = t.mock.method(DatabaseSync.prototype, "close");
-  assert.throws(() => tdo.openDb(dbPath), /schema v7 is newer/);
+  assert.throws(() => tdo.openDb(dbPath), /schema v8 is newer/);
   assert.equal(close.mock.callCount(), 1);
   assert.deepEqual(fs.readdirSync(path.dirname(dbPath)).filter((name) => name.includes("-backup-")), []);
 });
@@ -854,4 +854,52 @@ test("config.local.json merges over config.json", async () => {
   tdo.updateConfig((raw) => ({ ...raw, worktree: false }), env, home, { local: true });
   assert.ok(fs.lstatSync(local).isSymbolicLink());
   assert.deepEqual(JSON.parse(fs.readFileSync(target, "utf8")), { worktree: false });
+});
+
+test("v4 databases gain a nullable due date without changing items", async (t) => {
+  const { runMigrations } = await import("../src/migrations/index.ts");
+  const { SCHEMA_V2 } = await import("../src/migrations/v2.ts");
+  const { migrateToV3 } = await import("../src/migrations/v3.ts");
+  const { migrateToV4 } = await import("../src/migrations/v4.ts");
+  const db = tdo.openDb(":memory:", { migrate: false });
+  t.after(() => db.close());
+  runMigrations(db, undefined, [
+    { from: 0, to: 2, apply: (d) => d.exec(SCHEMA_V2) },
+    { from: 2, to: 3, apply: migrateToV3 },
+    { from: 3, to: 4, apply: migrateToV4 },
+  ], 4);
+  db.exec(`INSERT INTO projects (id, key, created_at) VALUES ('p', 'demo', 'x');
+    INSERT INTO items (project_id, id, title, created_at, updated_at) VALUES ('p', 1, 'kept', 'x', 'x');`);
+  const result = tdo.migrateDb(db);
+  assert.deepEqual([result.from, result.to], [4, 7]);
+  assert.equal(tdo.getItemByNumber(db, "demo", 1).dueDate, null);
+  db.exec("UPDATE items SET due_date = '2026-05-01'");
+  assert.equal(tdo.getItemByNumber(db, "demo", 1).dueDate, "2026-05-01");
+  const fresh = tdo.openDb(":memory:");
+  t.after(() => fresh.close());
+  const schema = (d) => d.prepare("SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name").all();
+  assert.deepEqual(schema(db), schema(fresh));
+});
+
+test("due dates are validated, stored, filtered, cleared, and formatted", (t) => {
+  const db = tdo.openDb(":memory:");
+  t.after(() => db.close());
+  assert.equal(tdo.parseDueDate("2026-02-28"), "2026-02-28");
+  assert.equal(tdo.parseDueDate("2026-02-30"), undefined, "not a real calendar date");
+  assert.equal(tdo.parseDueDate("2026-2-3"), undefined, "must be zero-padded");
+  assert.equal(tdo.parseDueDate("none"), null);
+  assert.throws(() => tdo.requireDueDate("2026-13-01"), /real calendar date/);
+
+  const past = tdo.addItem(db, { project: "demo", title: "past", dueDate: "2000-01-01" });
+  tdo.addItem(db, { project: "demo", title: "future", dueDate: "2999-12-31" });
+  const none = tdo.addItem(db, { project: "demo", title: "no due" });
+  assert.equal(past.dueDate, "2000-01-01");
+  assert.equal(none.dueDate, null);
+  assert.deepEqual(tdo.listItems(db, { overdue: true }).map((item) => item.id), [past.id]);
+
+  assert.equal(tdo.updateItem(db, past, { dueDate: null }).dueDate, null);
+  assert.deepEqual(tdo.listItems(db, { overdue: true }), []);
+  const due = tdo.updateItem(db, none, { dueDate: "2000-01-02" });
+  assert.match(tdo.formatItemLine(due), /due 2000-01-02$/);
+  assert.match(tdo.formatItemDetail(due), /due: +2000-01-02 \(overdue\)/);
 });

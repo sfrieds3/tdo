@@ -460,8 +460,8 @@ but this paragraph is user text', 'open', 'x', 'x'),
 
   const env = { TDO_DB: dbPath, TDO_PROJECT: "a", XDG_CONFIG_HOME: path.join(dir, "config") };
   const tdo = (...argv) => { const out = []; run(argv, { out: (text) => out.push(text), cwd: dir, env }); return out.join("\n"); };
-  assert.match(tdo("migrate", "--dry-run"), /would upgrade schema v2 -> v6\.\nno ids changed\.\nwould move 3 status notes/);
-  assert.match(tdo("migrate"), /upgraded schema v2 -> v6\.\nbackup: .*v2-backup.*\nno ids changed\.\nmoved 3 status notes/);
+  assert.match(tdo("migrate", "--dry-run"), /would upgrade schema v2 -> v7\.\nno ids changed\.\nwould move 3 status notes/);
+  assert.match(tdo("migrate"), /upgraded schema v2 -> v7\.\nbackup: .*v2-backup.*\nno ids changed\.\nmoved 3 status notes/);
   const items = JSON.parse(tdo("export", "--json"));
   const byId = Object.fromEntries(items.map((item) => [item.id, item]));
   assert.equal(byId[1].body, "just a body");
@@ -921,7 +921,7 @@ test("v4: v3 databases gain an empty label record and match fresh databases", as
   v3.exec(`INSERT INTO projects (id, key, created_at) VALUES ('p', 'a', 'x');
     INSERT INTO items (project_id, id, title, created_at, updated_at) VALUES ('p', 1, 't', 'x', 'x');
     INSERT INTO links (project_id, item_id, provider, destination, state, external_id, url, created_at) VALUES ('p', 1, 'github', 'github.com/o/r', 'open', '9', 'u', 'x');`);
-  assert.deepEqual(core.migrateDb(v3), { from: 3, to: 6, backup: undefined, changes: [] });
+  assert.deepEqual(core.migrateDb(v3), { from: 3, to: 7, backup: undefined, changes: [] });
   assert.equal(core.getItemByNumber(v3, "a", 1).links[0].labels, null);
   const fresh = core.openDb(":memory:");
   t.after(() => fresh.close());
