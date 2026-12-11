@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/sfrieds3/tdo/compare/v0.12.0...v0.13.0) (2026-12-11)
+
+
+### Features
+
+* **cli:** add shell completions for zsh, bash, and fish ([#98](https://github.com/sfrieds3/tdo/issues/98)) ([3bafdfb](https://github.com/sfrieds3/tdo/commit/3bafdfb37c544e64a951a63c529cb8265208a820))
+
 ## [0.12.0](https://github.com/sfrieds3/tdo/compare/v0.11.1...v0.12.0) (2026-12-09)
 
 
