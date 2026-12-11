@@ -188,6 +188,31 @@ test("items can be added, listed, searched, updated, and closed", () => {
   assert.throws(() => tdo.setStatus(db, { projectId: a.projectId, id: 999 }, "done"), /No tdo item #999/);
 });
 
+test("renameTag renames every item, merges duplicates, and scopes by project", () => {
+  const db = tdo.openDb(":memory:");
+  const widgets = "github.com/example/widgets";
+  const a = tdo.addItem(db, { project: widgets, title: "one", tags: ["old"] });
+  const b = tdo.addItem(db, { project: widgets, title: "two", tags: ["old", "new"] });
+  const c = tdo.addItem(db, { project: "github.com/example/gadgets", title: "three", tags: ["old"] });
+  const d = tdo.addItem(db, { project: widgets, title: "four", tags: ["old"] });
+  tdo.setStatus(db, d, "done");
+
+  assert.deepEqual(tdo.renameTag(db, "#OLD", "New"), { from: "old", to: "new", items: 4 });
+  assert.deepEqual(tdo.getItem(db, a).tags, ["new"]);
+  assert.deepEqual(tdo.getItem(db, b).tags, ["new"], "merged, no duplicate rows");
+  assert.deepEqual(tdo.getItem(db, c).tags, ["new"], "unscoped renames span projects");
+  assert.deepEqual(tdo.getItem(db, d).tags, ["new"], "closed items rename too");
+  assert.deepEqual(tdo.listTags(db, widgets), [{ tag: "new", count: 2 }]);
+
+  tdo.addItem(db, { project: widgets, title: "five", tags: ["old"] });
+  assert.deepEqual(tdo.renameTag(db, "old", "fresh", widgets), { from: "old", to: "fresh", items: 1 });
+  assert.deepEqual(tdo.getItem(db, c).tags, ["new"], "project scope leaves other projects alone");
+  assert.deepEqual(tdo.renameTag(db, "missing", "fresh"), { from: "missing", to: "fresh", items: 0 });
+  assert.deepEqual(tdo.renameTag(db, "fresh", "#FRESH"), { from: "fresh", to: "fresh", items: 0 }, "normalizes before comparing");
+  assert.throws(() => tdo.renameTag(db, " ", "x"), /old tag must not be empty/);
+  assert.throws(() => tdo.renameTag(db, "x", "#"), /new tag must not be empty/);
+});
+
 test("listItems accepts zero as unlimited and rejects invalid limits", () => {
   const db = tdo.openDb(":memory:");
   try {

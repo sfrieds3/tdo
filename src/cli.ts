@@ -115,6 +115,8 @@ usage:
   tdo work setup            print the line to add to Rex's init.lua, then run rex config reload
   tdo count                 open-item summary for the current project
   tdo tags [-a]             tag counts for active items
+  tdo tags --rename OLD NEW [-a]
+                            rename a tag on every item that carries it
   tdo projects              all projects with active counts
   tdo project               show the resolved project key
   tdo paths                 show the database and config file locations
@@ -178,6 +180,7 @@ const OPTIONS = {
   global: { type: "boolean", short: "g" },
   priority: { type: "string", short: "p" },
   tags: { type: "string", short: "t", multiple: true },
+  rename: { type: "string" },
   body: { type: "string", short: "b" },
   file: { type: "string", short: "f" },
   status: { type: "string", short: "s" },
@@ -942,6 +945,13 @@ export function run(argv: string[], io: Io): number {
         return 0;
       }
       case "tags": {
+        if (values.rename !== undefined) {
+          if (args.length !== 1) throw new UsageError("usage: tdo tags --rename OLD NEW [-a | --project KEY]");
+          const result = db.call("renameTag", values.rename, args[0]!, all ? undefined : project().key);
+          emit(result, `renamed #${result.from} -> #${result.to} on ${result.items} item${result.items === 1 ? "" : "s"}`);
+          return 0;
+        }
+        if (args.length) throw new UsageError("usage: tdo tags [-a] [--rename OLD NEW]");
         const tags = db.call("listTags", values.all ? undefined : project().key);
         emit(tags, tags.length ? tags.map((row) => `${String(row.count).padStart(4)}  #${row.tag}`).join("\n") : "(no tags)");
         return 0;

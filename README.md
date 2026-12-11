@@ -142,7 +142,7 @@ Use `@v0.2.3` to pin an exact release, or a local path (`"~/code/tdo"`) while ha
 | `tdo pick [-a] [-s STATUS]` | Pick items with fzf and print their refs, for scripting: `tdo done $(tdo pick)`. |
 | `tdo work` | [Pick an active item in Rex](#start-work-in-rex) and open a new worktree tab, optionally with Pi. |
 | `tdo count` | One-line summary, e.g. `4 open (1 urgent, 1 high)`. |
-| `tdo tags [-a]` · `tdo projects` · `tdo project` | Tag counts, every project, the resolved project key. |
+| `tdo tags [-a] [--rename OLD NEW]` · `tdo projects` · `tdo project` | Tag counts (or rename a tag across items), every project, the resolved project key. |
 | `tdo completion zsh\|bash\|fish` | Print a shell completion script. |
 | `tdo export [-a] [--md]` | Dump everything as JSON, or as a Markdown checklist. |
 | `tdo import [FILE] [--update] [--dry-run] [--merge]` | Load items from `tdo export` JSON or a Markdown checklist (stdin with `-`); skips titles already in the project unless `--update`. |
