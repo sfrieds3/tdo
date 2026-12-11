@@ -132,6 +132,7 @@ Use `@v0.2.3` to pin an exact release, or a local path (`"~/code/tdo"`) while ha
 | `tdo edit [id…] [--title T] [-p PRIO] [-t +add,~remove] [-b BODY] [-f REF] [--due DATE]` | Change an item. `~tag` removes a tag (quote it when it comes first: `-t '~old'`; `--tags=-old` also works). `--due` sets a date or clears it with `none`. With several ids, only `-p` and `-t` apply (each is updated and printed on its own line; `--json` returns an array). With no flags, opens the title and body in `$VISUAL` / `$EDITOR`; `-b -` reads the body from stdin. |
 | `tdo start` / `done` / `drop` / `reopen [id…] [-m NOTE]` | Change status; save the optional note separately from the body. |
 | `tdo note [id] <text…>` | Add a note without changing status. |
+| `tdo merge <keeper> <dup…>` | Fold duplicates into the keeper: move their notes, tags, and a GitHub link (only when the keeper has none; otherwise warn), then delete them. Prints the keeper. |
 | `tdo push [id…] [--attach URL \| --force \| --detach]` | [File GitHub issues](#github-issues), recover an uncertain attempt, or remove a local link. |
 | `tdo sync [--retry] [--pull] [-n N] [--no-labels] [--dry-run]` | Drain queued tracker operations, or with `--pull` [import and reconcile GitHub issues](#pulling-from-github). |
 | `tdo tracker [status\|approve\|revoke] [--yes]` | Inspect tracker settings and manage approval of repository settings. |

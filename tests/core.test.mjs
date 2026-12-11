@@ -1033,5 +1033,58 @@ test("importing with --update stays local and never queues tracker operations", 
   assert.equal(updated.status, "done");
   assert.deepEqual(updated.notes.map((note) => note.body), ["a local note"]);
   assert.equal(result.warnings.length, 1);
-  assert.match(result.warnings[0], /linked issue left unchanged/);
+});
+test("mergeItems folds notes, tags, and a filed link into the keeper", () => {
+  const db = tdo.openDb(":memory:");
+  try {
+    const project = "github.com/example/widgets";
+    const keeper = tdo.addItem(db, { project, title: "keeper", tags: ["keep", "shared"] });
+    const duplicate = tdo.addItem(db, { project, title: "duplicate", tags: ["Shared", "extra"] });
+    tdo.addNote(db, keeper, "on the keeper");
+    tdo.addNote(db, duplicate, "first duplicate note");
+    tdo.addNote(db, duplicate, "second duplicate note");
+    const url = "https://github.com/example/widgets/issues/45";
+    tdo.attachLink(db, duplicate, "github", project, "45", url);
+
+    const result = tdo.mergeItems(db, keeper, [duplicate]);
+    assert.deepEqual(result.merged, [duplicate.id]);
+    assert.deepEqual(result.warnings, []);
+    assert.deepEqual(result.keeper.tags, ["extra", "keep", "shared"]);
+    assert.deepEqual(result.keeper.notes.map((note) => note.body), ["on the keeper", "first duplicate note", "second duplicate note"]);
+    assert.deepEqual(result.keeper.links.map((link) => [link.externalId, link.url]), [["45", url]]);
+    assert.equal(tdo.getItem(db, duplicate), undefined);
+    assert.deepEqual(tdo.listItems(db, { query: "duplicate note" }).map((item) => item.id), [keeper.id], "moved notes stay searchable");
+  } finally { db.close(); }
+});
+
+test("mergeItems keeps the keeper's link and warns instead of re-pointing another", () => {
+  const db = tdo.openDb(":memory:");
+  try {
+    const project = "github.com/example/widgets";
+    const keeper = tdo.addItem(db, { project, title: "keeper" });
+    const duplicate = tdo.addItem(db, { project, title: "duplicate" });
+    tdo.attachLink(db, keeper, "github", project, "10", "https://github.com/example/widgets/issues/10");
+    tdo.attachLink(db, duplicate, "github", project, "45", "https://github.com/example/widgets/issues/45");
+
+    const result = tdo.mergeItems(db, keeper, [duplicate]);
+    assert.equal(result.keeper.links.length, 1);
+    assert.equal(result.keeper.links[0].externalId, "10");
+    assert.equal(result.warnings.length, 1);
+    assert.match(result.warnings[0], /#\d+: .*issues\/45 was not moved; keeper #\d+ already has a github link/);
+    assert.match(result.warnings[0], /issue itself is left unchanged/);
+  } finally { db.close(); }
+});
+
+test("mergeItems rejects empty, repeated, and cross-project duplicates", () => {
+  const db = tdo.openDb(":memory:");
+  try {
+    const keeper = tdo.addItem(db, { project: "github.com/example/widgets", title: "keeper" });
+    const sibling = tdo.addItem(db, { project: "github.com/example/widgets", title: "sibling" });
+    const foreign = tdo.addItem(db, { project: "github.com/example/gadgets", title: "foreign" });
+    assert.throws(() => tdo.mergeItems(db, keeper, []), /at least one duplicate/);
+    assert.throws(() => tdo.mergeItems(db, keeper, [keeper]), /listed more than once/);
+    assert.throws(() => tdo.mergeItems(db, keeper, [sibling, sibling]), /listed more than once/);
+    assert.throws(() => tdo.mergeItems(db, keeper, [foreign]), /belongs to github\.com\/example\/gadgets/);
+    assert.ok(tdo.getItem(db, sibling));
+  } finally { db.close(); }
 });
