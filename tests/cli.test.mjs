@@ -76,6 +76,74 @@ test("ids are per project; other projects are reached by name or key", () => {
   assert.equal(tdo("show", "1", "--json").json().status, "open");
 });
 
+test("rm trashes items, trash lists them, restore brings one back, and --purge empties it", () => {
+  const tdo = harness();
+  tdo("add", "keep me !high #ci", "-b", "why it matters");
+  tdo("note", "1", "a note worth keeping");
+  tdo("rm", "1");
+  assert.deepEqual(tdo("ls", "-s", "all", "--json").json(), []);
+  const trashed = tdo("trash", "--json").json();
+  assert.equal(trashed.length, 1);
+  assert.equal(trashed[0].id, 1);
+  assert.equal(trashed[0].title, "keep me");
+  assert.deepEqual(trashed[0].tags, ["ci"]);
+  assert.deepEqual(trashed[0].notes.map((note) => note.body), ["a note worth keeping"]);
+  assert.ok(trashed[0].deletedAt);
+  assert.match(tdo("trash").out, /#1 {2}high {4}keep me {2}#ci.*\(deleted /);
+  assert.match(tdo("show", "1").out, /trashed: .*tdo restore 1/);
+
+  const restored = tdo("restore", "1", "--json").json();
+  assert.equal(restored.title, "keep me");
+  assert.deepEqual(restored.tags, ["ci"]);
+  assert.deepEqual(restored.notes.map((note) => note.body), ["a note worth keeping"]);
+  assert.deepEqual(tdo("trash", "--json").json(), []);
+
+  tdo("rm", "1");
+  assert.match(tdo("rm", "--purge", "1").out, /purged #1 keep me/);
+  assert.deepEqual(tdo("trash", "--json").json(), []);
+
+  tdo("add", "second");
+  tdo("add", "third");
+  tdo("rm", "2");
+  tdo("rm", "3");
+  assert.equal(tdo("trash", "--json").json().length, 2);
+  assert.deepEqual(tdo("rm", "--purge", "--json").json(), { purged: 2 });
+  assert.deepEqual(tdo("trash", "--json").json(), []);
+  assert.equal(tdo("rm", "--purge").out, "trash is already empty.");
+});
+
+test("restore brings back every id given and prints one line each", () => {
+  const tdo = harness();
+  tdo("add", "first");
+  tdo("add", "second");
+  tdo("rm", "1");
+  tdo("rm", "2");
+  assert.match(tdo("restore", "1", "2").out, /restored #1 {2}normal {2}first\nrestored #2 {2}normal {2}second/);
+  assert.deepEqual(tdo("trash", "--json").json(), []);
+  assert.deepEqual(tdo("ls", "--json").json().map((item) => item.id), [1, 2]);
+});
+
+test("show rejects a second id even when the first item is trashed", () => {
+  const tdo = harness();
+  tdo("add", "first");
+  tdo("add", "second");
+  tdo("rm", "1");
+  assert.match(tdo("show", "1").out, /trashed: .*tdo restore 1/);
+  assert.throws(() => tdo("show", "1", "2"), /tdo show takes one item/);
+});
+
+test("restore picks from the trash when the id is left out", () => {
+  let offered;
+  const tdo = harness({ pick: (lines) => { offered = lines; return [lines[0].split("\t")[0]]; } });
+  tdo("add", "first");
+  tdo("add", "second");
+  tdo("rm", "2");
+  assert.match(tdo("restore").out, /restored #2 {2}normal {2}second/);
+  assert.equal(offered.length, 1);
+  assert.match(offered[0], /^github\.com\/example\/widgets#2\t/);
+  assert.match(tdo("show", "2").out, /^#2 second/);
+});
+
 test("migrate previews and upgrades a v1 database", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tdo-mig-"));
   const dbPath = path.join(dir, "tdo.db");
@@ -93,17 +161,17 @@ test("migrate previews and upgrades a v1 database", async () => {
   const tdo = (...argv) => { const out = []; run(argv, { out: (text) => out.push(text), cwd: dir, env }); return out.join("\n"); };
 
   const dry = tdo("migrate", "--dry-run");
-  assert.match(dry, /would upgrade schema v1 -> v4/);
+  assert.match(dry, /would upgrade schema v1 -> v5/);
   assert.match(dry, /b {2}#2 -> #1 {2}other/);
   assert.match(dry, /a {2}#3 -> #2 {2}second/);
   assert.doesNotMatch(dry, /#1 -> #1/);
   assert.deepEqual(fs.readdirSync(dir).filter((name) => name.includes("backup")), [], "dry run writes nothing");
 
   const done = tdo("migrate");
-  assert.match(done, /upgraded schema v1 -> v4/);
+  assert.match(done, /upgraded schema v1 -> v5/);
   assert.match(done, /backup: .*tdo\.db\.v1-backup-/);
   assert.match(tdo("show", "2"), /^#2 second/);
-  assert.match(tdo("migrate"), /already at schema v4/);
+  assert.match(tdo("migrate"), /already at schema v5/);
 });
 
 test("ls -a groups by project, most urgent first, capped per project", () => {

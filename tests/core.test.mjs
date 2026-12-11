@@ -243,6 +243,88 @@ test("item numbers are per project and never reused", () => {
   assert.equal(tdo.itemRef(g1, { showProject: true }), "gadgets#1");
 });
 
+test("deleted items wait in the trash and restore with tags, notes, and links", () => {
+  const db = tdo.openDb(":memory:");
+  const project = "github.com/example/widgets";
+  const item = tdo.addItem(db, { project, title: "Recoverable crash", body: "searchable body", priority: "high", tags: ["ci", "perf"] });
+  tdo.setStatus(db, item, "done", "fixed by retry");
+  tdo.attachLink(db, item, "github", "github.com/example/widgets", "42", "https://github.com/example/widgets/issues/42");
+  assert.equal(tdo.listItems(db, { query: "searchable", status: "all" }).length, 1);
+  assert.equal(tdo.deleteItem(db, item).title, "Recoverable crash");
+  assert.equal(tdo.getItem(db, item), undefined);
+  assert.equal(tdo.listItems(db, { project, status: "all" }).length, 0);
+  assert.deepEqual(tdo.listItems(db, { query: "searchable", status: "all" }), [], "full-text search drops trashed items");
+
+  const [entry] = tdo.listTrash(db, project);
+  assert.equal(entry.id, item.id);
+  assert.equal(entry.status, "done");
+  assert.deepEqual(entry.tags, ["ci", "perf"]);
+  assert.deepEqual(entry.notes.map((note) => [note.status, note.body]), [["done", "fixed by retry"]]);
+  assert.deepEqual(entry.links.map((link) => [link.provider, link.externalId, link.state]), [["github", "42", "open"]]);
+  assert.match(entry.deletedAt, /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(tdo.findTrash(db, "#1", project).id, item.id);
+  assert.equal(tdo.findTrash(db, "widgets#1", project).id, item.id);
+  assert.throws(() => tdo.findTrash(db, "2", project), /No trashed item #2/);
+
+  assert.equal(tdo.addItem(db, { project, title: "Newer" }).id, 2, "numbers are not reused");
+  const restored = tdo.restoreItem(db, item);
+  assert.equal(restored.title, "Recoverable crash");
+  assert.equal(restored.status, "done");
+  assert.deepEqual(restored.tags, ["ci", "perf"]);
+  assert.deepEqual(restored.notes.map((note) => note.body), ["fixed by retry"]);
+  assert.equal(restored.links[0].externalId, "42");
+  assert.deepEqual(tdo.listTrash(db, project), []);
+  assert.equal(tdo.listItems(db, { query: "searchable", status: "all" }).length, 1, "restore rebuilds full-text search");
+  assert.throws(() => tdo.restoreItem(db, item), /No trashed item/);
+  db.close();
+});
+
+test("restore refuses when another item took the same issue while it was trashed", () => {
+  const db = tdo.openDb(":memory:");
+  const project = "github.com/example/widgets";
+  const original = tdo.addItem(db, { project, title: "original" });
+  tdo.attachLink(db, original, "github", project, "42", "https://github.com/example/widgets/issues/42");
+  tdo.deleteItem(db, original);
+  const replacement = tdo.addItem(db, { project, title: "replacement" });
+  tdo.attachLink(db, replacement, "github", project, "42", "https://github.com/example/widgets/issues/42");
+  assert.throws(() => tdo.restoreItem(db, original), /github issue 42 is already linked to github\.com\/example\/widgets#2; refusing to restore #1/);
+  assert.equal(tdo.findTrash(db, "1", project).title, "original", "the failed restore leaves it in the trash");
+  assert.equal(tdo.findItem(db, "gh#42", project).id, 2);
+  db.close();
+});
+
+test("purging removes trashed items for good, by item or by project", () => {
+  const db = tdo.openDb(":memory:");
+  const widgets = "github.com/example/widgets";
+  const gadgets = "github.com/example/gadgets";
+  const a = tdo.addItem(db, { project: widgets, title: "a" });
+  const b = tdo.addItem(db, { project: widgets, title: "b" });
+  const g = tdo.addItem(db, { project: gadgets, title: "g" });
+  for (const item of [a, b, g]) tdo.deleteItem(db, item);
+  assert.equal(tdo.listTrash(db).length, 3);
+  assert.equal(tdo.purgeItem(db, a).title, "a");
+  assert.equal(tdo.listTrash(db, widgets).length, 1);
+  assert.throws(() => tdo.purgeItem(db, a), /No trashed item/);
+  assert.equal(tdo.purgeTrash(db, widgets), 1);
+  assert.equal(tdo.listTrash(db, widgets).length, 0);
+  assert.equal(tdo.listTrash(db, gadgets).length, 1);
+  assert.equal(tdo.purgeTrash(db), 1);
+  assert.deepEqual(tdo.listTrash(db), []);
+  db.close();
+});
+
+test("v4 databases gain an empty trash table", () => {
+  const db = tdo.openDb(":memory:");
+  db.exec("DROP TABLE trash; PRAGMA user_version = 4;");
+  assert.equal(tdo.schemaVersion(db), 4);
+  const result = tdo.migrateDb(db);
+  assert.deepEqual([result.from, result.to], [4, 5]);
+  assert.equal(tdo.schemaVersion(db), 5);
+  assert.deepEqual(db.prepare("SELECT name FROM sqlite_schema WHERE name LIKE 'trash%' ORDER BY name").all().map((row) => row.name), ["trash", "trash_deleted"]);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_list(trash)").all().map((row) => [row.table, row.from, row.on_delete]), [["projects", "project_id", "CASCADE"]]);
+  db.close();
+});
+
 const V1_SQL = `CREATE TABLE projects (id INTEGER PRIMARY KEY, key TEXT UNIQUE NOT NULL, display_name TEXT, created_at TEXT NOT NULL);
   CREATE TABLE items (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id), title TEXT NOT NULL, body TEXT,
     priority INTEGER NOT NULL DEFAULT 2, status TEXT NOT NULL DEFAULT 'open', file_ref TEXT, source TEXT, session_id TEXT, host TEXT,
@@ -274,7 +356,7 @@ test("v1 databases migrate to uuid projects and per-project ids, with a backup",
   assert.deepEqual(tdo.planMigration(preview).map((row) => [row.project, row.from, row.to]), [["a", 1, 1], ["a", 5, 2], ["b", 2, 1]]);
   const result = tdo.migrateDb(preview, dbPath);
   preview.close();
-  assert.deepEqual([result.from, result.to], [1, 4]);
+  assert.deepEqual([result.from, result.to], [1, 5]);
   assert.ok(fs.existsSync(result.backup), "backup written");
   const backup = tdo.openDb(result.backup, { migrate: false });
   assert.equal(tdo.schemaVersion(backup), 1, "backup keeps the old schema");
@@ -370,7 +452,7 @@ test("future chains advance each step and roll the whole chain back on failure",
   assert.equal(tdo.schemaVersion(fresh), 4);
   const schema = (db) => db.prepare("SELECT type, name, sql FROM sqlite_schema ORDER BY type, name").all();
   assert.deepEqual(schema(fresh), schema(upgraded));
-  assert.equal(tdo.SCHEMA, 4, "test registry does not bump production schema");
+  assert.equal(tdo.SCHEMA, 5, "test registry does not bump production schema");
 });
 
 test("missing registry steps roll back earlier steps", async (t) => {
@@ -402,9 +484,9 @@ test("migration rechecks a newer schema under lock instead of downgrading it", a
   const db = tdo.openDb(dbPath, { migrate: false });
   const other = tdo.openDb(dbPath, { migrate: false });
   t.after(() => { db.close(); other.close(); });
-  beforeMigrationLock(db, () => other.exec("PRAGMA user_version = 5"));
-  assert.throws(() => tdo.migrateDb(db, dbPath), /schema v5 is newer/);
-  assert.equal(tdo.schemaVersion(db), 5);
+  beforeMigrationLock(db, () => other.exec("PRAGMA user_version = 6"));
+  assert.throws(() => tdo.migrateDb(db, dbPath), /schema v6 is newer/);
+  assert.equal(tdo.schemaVersion(db), 6);
   assert.equal(db.prepare("SELECT count(*) AS n FROM items").get().n, 3);
 });
 
@@ -415,7 +497,7 @@ test("migration cleans up its redundant backup when another writer finishes firs
   t.after(() => { db.close(); other.close(); });
   beforeMigrationLock(db, () => tdo.migrateDb(other));
   const result = tdo.migrateDb(db, dbPath);
-  assert.deepEqual(result, { from: 4, to: 4, backup: undefined, changes: [] });
+  assert.deepEqual(result, { from: 5, to: 5, backup: undefined, changes: [] });
   assert.deepEqual(fs.readdirSync(path.dirname(dbPath)).filter((name) => name.includes("-backup-")), []);
 });
 
@@ -435,12 +517,12 @@ test("migration computes id changes from data read under the write lock", async 
 test("newer databases are rejected without a backup and failed openDb closes its handle", async (t) => {
   const dbPath = path.join(tempDir(), "newer.db");
   const db = tdo.openDb(dbPath, { migrate: false });
-  db.exec("PRAGMA user_version = 5");
-  assert.throws(() => tdo.migrateDb(db, dbPath), /schema v5 is newer/);
+  db.exec("PRAGMA user_version = 6");
+  assert.throws(() => tdo.migrateDb(db, dbPath), /schema v6 is newer/);
   db.close();
   const { DatabaseSync } = await import("node:sqlite");
   const close = t.mock.method(DatabaseSync.prototype, "close");
-  assert.throws(() => tdo.openDb(dbPath), /schema v5 is newer/);
+  assert.throws(() => tdo.openDb(dbPath), /schema v6 is newer/);
   assert.equal(close.mock.callCount(), 1);
   assert.deepEqual(fs.readdirSync(path.dirname(dbPath)).filter((name) => name.includes("-backup-")), []);
 });

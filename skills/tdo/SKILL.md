@@ -40,6 +40,7 @@ tdo edit <id> -p high -t +newtag,~oldtag -b "<new body>" --json
 tdo start <id>                     # mark as doing
 tdo done <id> -m "<what fixed it>" # also: drop <id> -m "<why>", reopen <id>
 tdo note <id> "<progress or finding>"   # add a note without changing status
+tdo rm <id>                        # moves the item to the trash; `tdo restore <id>` undoes it
 tdo tracker status --json          # approval, destination, links and queued operation counts
 tdo sync --json                    # deliver queued work for this project only
 tdo sync --retry --json            # reset attention failures only after fixing the cause

@@ -304,8 +304,8 @@ test("/tdo picker keys edit, re-prioritize, close, and delete, then reopen the p
   assert.equal(edited.body, "match house style");
   assert.equal(edited.priority, "urgent");
   assert.equal(h.byTitle("tidy logging").status, "done");
-  assert.equal(h.byTitle("scratch idea"), undefined, "d deleted the selected item");
-  assert.match(h.notifications.at(-1).message, /deleted #3 scratch idea/);
+  assert.equal(h.byTitle("scratch idea"), undefined, "d moved the selected item to the trash");
+  assert.match(h.notifications.at(-1).message, /moved #3 scratch idea to the trash/);
   assert.equal(h.statuses.get("tdo"), "☑ 1 (1!)", "the footer drops the deleted item");
   assert.equal(h.sent.length, 0);
 });
