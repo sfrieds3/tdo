@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/sfrieds3/tdo/compare/v0.16.0...v0.17.0) (2026-12-15)
+
+
+### Features
+
+* **pi:** filter items by typing in the /tdo picker ([#112](https://github.com/sfrieds3/tdo/issues/112)) ([d1285d4](https://github.com/sfrieds3/tdo/commit/d1285d4a9716d0a33eb8eb7cb90f06e1e550b915))
+
 ## [0.16.0](https://github.com/sfrieds3/tdo/compare/v0.15.1...v0.16.0) (2026-12-15)
 
 
