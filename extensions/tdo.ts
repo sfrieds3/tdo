@@ -11,7 +11,7 @@ import { autoIntent, isHumanCommand } from "../src/trackers/auto.ts";
 import { createTrackerUi, registerTrackerEvents, trackerForItem, trackerContext } from "./tracker.ts";
 import * as os from "node:os";
 import { DynamicBorder, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Container, SelectList, Text, matchesKey, type KeyId, type SelectItem } from "@earendil-works/pi-tui";
+import { Container, Input, SelectList, Text, fuzzyFilter, getKeybindings, matchesKey, type KeyId, type SelectItem } from "@earendil-works/pi-tui";
 import {
   PRIORITIES,
   canonicalJson,
@@ -86,7 +86,8 @@ export function statusParts(status: Pick<TdoStatusEvent, "counts" | "focus">): [
 const ALL_ARGS = new Set(["all", "--all", "-a"]);
 const HELP = [
   "/tdo — pick an item in this project (--all or all: every project)",
-  "  enter work on it · e edit · p priority · x done · d delete · g Push to GitHub (current project tracker) · esc close",
+  "  type to filter · enter work on it · e edit · p priority · x done · d delete · g Push to GitHub (current project tracker) · esc clear/close",
+  "  (single-key actions apply while the filter is empty; with text typed they filter instead)",
   "/tdo <title> [!urgent|!high|!low] [#tag] — add",
 ].join("\n");
 
@@ -295,33 +296,67 @@ export default function tdoExtension(pi: ExtensionAPI) {
       const container = new Container();
       container.addChild(new DynamicBorder((text: string) => theme.fg("accent", text)));
       container.addChild(new Text(theme.fg("accent", theme.bold(title))));
-      const list = new SelectList(entries, Math.min(entries.length, 12), {
-        selectedPrefix: (text) => theme.fg("accent", text),
-        selectedText: (text) => theme.fg("accent", text),
-        description: (text) => theme.fg("muted", text),
-        scrollInfo: (text) => theme.fg("dim", text),
-        noMatch: (text) => theme.fg("warning", text),
-      });
+      const search = new Input({ placeholder: "type to filter", placeholderStyle: (text) => theme.fg("dim", text) });
+      container.addChild(search);
+      // The list is rebuilt as the filter changes, so it lives in its own host container.
+      const host = new Container();
+      container.addChild(host);
+      const listTheme = {
+        selectedPrefix: (text: string) => theme.fg("accent", text),
+        selectedText: (text: string) => theme.fg("accent", text),
+        description: (text: string) => theme.fg("muted", text),
+        scrollInfo: (text: string) => theme.fg("dim", text),
+        noMatch: (text: string) => theme.fg("warning", text),
+      };
       const start = items.findIndex((item) => sameItem(item, selected));
-      if (start > 0) list.setSelectedIndex(start);
+      let list: SelectList;
       const finish = (action: PickerAction) => {
         const item = byKey.get(list.getSelectedItem()?.value ?? "");
         if (action === "push" && (!item || !canPush(ctx, item))) return;
         if (item) done({ action, item });
       };
-      list.onSelect = () => finish("work");
-      list.onCancel = () => done(undefined);
-      container.addChild(list);
-      container.addChild(new Text(theme.fg("dim", `↑↓ move · enter work on it · e edit · p priority · x done · d delete${items.some((item) => canPush(ctx, item)) ? " · g Push to GitHub" : ""} · esc close`)));
+      const applyFilter = (query: string) => {
+        const previous = list?.getSelectedItem()?.value;
+        const filtered = query ? fuzzyFilter(entries, query, (entry) => entry.label) : entries;
+        host.clear();
+        list = new SelectList(filtered, Math.max(1, Math.min(filtered.length, 12)), listTheme);
+        list.onSelect = () => finish("work");
+        list.onCancel = () => done(undefined);
+        host.addChild(list);
+        // Keep the same row selected while it survives the filter; otherwise start at the top.
+        const index = previous ? filtered.findIndex((entry) => entry.value === previous) : -1;
+        if (index >= 0) list.setSelectedIndex(index);
+        else if (!query && start > 0) list.setSelectedIndex(start);
+      };
+      applyFilter("");
+      container.addChild(new Text(theme.fg("dim", `↑↓ move · enter work on it · e edit · p priority · x done · d delete${items.some((item) => canPush(ctx, item)) ? " · g Push to GitHub" : ""} · type to filter · esc clear/close`)));
       container.addChild(new DynamicBorder((text: string) => theme.fg("accent", text)));
       return {
-        capturesViewportInput: list.capturesViewportInput,
+        get capturesViewportInput() { return list.capturesViewportInput; },
+        get focused() { return search.focused; },
+        set focused(value: boolean) { search.focused = value; },
         render: (width: number) => container.render(width),
         invalidate: () => container.invalidate(),
         handleInput(data: string) {
-          const key = (Object.keys(PICKER_KEYS) as (keyof typeof PICKER_KEYS)[]).find((name) => matchesKey(data, name as KeyId));
-          if (key) return finish(PICKER_KEYS[key]);
-          list.handleInput(data);
+          const kb = getKeybindings();
+          const query = search.getValue();
+          if (!query) {
+            const key = (Object.keys(PICKER_KEYS) as (keyof typeof PICKER_KEYS)[]).find((name) => matchesKey(data, name as KeyId));
+            if (key) return finish(PICKER_KEYS[key]);
+          }
+          // Esc clears the filter first, then closes the picker; ctrl+c always closes.
+          if (query && matchesKey(data, "escape")) {
+            search.setValue("");
+            applyFilter("");
+            return void tui.requestRender();
+          }
+          if (kb.matches(data, "tui.select.cancel")) return void list.handleInput(data);
+          if (["tui.select.up", "tui.select.down", "tui.select.pageUp", "tui.select.pageDown", "tui.select.confirm"].some((name) => kb.matches(data, name as "tui.select.confirm"))) {
+            list.handleInput(data);
+            return void tui.requestRender();
+          }
+          search.handleInput(data);
+          applyFilter(search.getValue());
           tui.requestRender();
         },
       };
