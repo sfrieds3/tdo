@@ -521,6 +521,25 @@ test("no-sync queues durable lifecycle changes and sync uses persisted destinati
   assert.equal(mutations[0].args[mutations[0].args.indexOf("--title") + 1], "edited offline");
 });
 
+test("sync text output lists only items with sent operations or errors", (t) => {
+  const h = harness(t);
+  h.cli("tracker", "approve", "--yes");
+  h.cli("add", "first");
+  h.cli("add", "second");
+  h.cli("push", "1");
+  h.cli("push", "2");
+  assert.equal(h.cli("sync").out, "nothing queued.", "linked items with an empty queue print nothing per item");
+  h.cli("edit", "1", "--title", "queued", "--no-sync");
+  h.cli("note", "1", "queued note", "--no-sync");
+  assert.equal(h.cli("sync").out, "synced 2 operations across 1 item.");
+  h.cli("done", "2", "--no-sync");
+  h.env.GH_MODE = "noauth";
+  const failed = h.cli("sync");
+  assert.equal(failed.code, 1);
+  assert.match(failed.out, /^#2: \S/m);
+  assert.doesNotMatch(failed.out, /#1:/, "an item with nothing to send is not reported");
+});
+
 test("permanent operation failure requires sync --retry and closeOnDone false only posts the note", (t) => {
   const h = harness(t, { tracker: { provider: "github", closeOnDone: false } });
   h.cli("tracker", "approve", "--yes");
