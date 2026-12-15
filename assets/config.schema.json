@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/sfrieds3/tdo/main/assets/config.schema.json",
+  "title": "tdo user config",
+  "description": "User config for tdo, at $XDG_CONFIG_HOME/tdo/config.json (~/.config/tdo/config.json) or the file TDO_CONFIG points at. A config.local.json next to it is merged over it, so the same schema applies to both. tdo ignores unknown keys, so they are flagged here only as likely typos.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Points editors at this schema."
+    },
+    "db": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Local database path (~ expands) or an SSH URI such as ssh://host/path/tdo.db. TDO_DB and --db win over it."
+    },
+    "aliases": {
+      "type": "object",
+      "description": "Maps a resolved project key to the key to use instead, e.g. a fork to its upstream so both share one backlog.",
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    },
+    "perProject": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Items per project in `tdo ls -a` (default 5; 0 shows all)."
+    },
+    "floating": {
+      "type": "boolean",
+      "description": "Open the CLI browser in a tmux popup or Rex floating pane when available (default false). --no-float overrides it."
+    },
+    "worktree": {
+      "type": "boolean",
+      "description": "Pi /tdo \"work on it\" asks the agent to do the work in a new git worktree and branch (default false)."
+    },
+    "statusline": {
+      "type": "boolean",
+      "description": "Pi footer always shows open/urgent/awaiting counts (default false: it shows only the item this session is working on)."
+    },
+    "issueIds": {
+      "type": "boolean",
+      "description": "List rows of filed items lead with their issue ref (gh#45) instead of the tdo id (default false). Override per project with projects.KEY.issueIds."
+    },
+    "projects": {
+      "type": "object",
+      "description": "Per-project settings, keyed by the resolved project key.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tracker": {
+            "description": "Overrides the repository tracker settings, or false to disable filing for this project.",
+            "oneOf": [{ "const": false }, { "$ref": "#/$defs/tracker" }]
+          },
+          "issueIds": {
+            "type": "boolean",
+            "description": "Overrides the top-level issueIds for this project."
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "tracker": {
+      "type": "object",
+      "description": "GitHub issue tracker settings. In .tdo/config.json they are committed with the repository and need approval; under projects.<key>.tracker in the user config they override the repository settings.",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "enum": ["github"],
+          "description": "Issue tracker provider."
+        },
+        "repo": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9.-]+\\.[A-Za-z]{2,}(?::[0-9]+)?/)?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\\.git)?$",
+          "description": "Destination as OWNER/REPO or HOST/OWNER/REPO. Omit it to derive the destination from a github.com/OWNER/REPO project key; other project keys require it."
+        },
+        "mode": {
+          "enum": ["manual", "auto-on-tag"],
+          "description": "manual files only on an explicit push (default); auto-on-tag also files when a human edit leaves a human-created item carrying tag."
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Tag that triggers auto-on-tag filing (default issue). A leading # is accepted."
+        },
+        "labels": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Labels added to every filed issue, alongside the item's tags."
+        },
+        "closeOnDone": {
+          "type": "boolean",
+          "description": "Close and reopen the linked issue when the item is done, dropped, or reopened (default true)."
+        },
+        "approved": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "Approval hash recorded by `tdo tracker approve` in config.local.json; ignored in other files."
+        }
+      }
+    }
+  }
+}

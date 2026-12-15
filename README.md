@@ -208,6 +208,7 @@ Commit a tracker block in `.tdo/config.json` at the repository root:
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/sfrieds3/tdo/main/assets/repo-config.schema.json",
   "tracker": {
     "provider": "github",
     "repo": "example/widgets",
@@ -489,6 +490,7 @@ Everything works without a config file. To change defaults, create `$XDG_CONFIG_
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/sfrieds3/tdo/main/assets/config.schema.json",
   "db": "~/.local/share/tdo/tdo.db",
   "perProject": 10,
   "floating": true,
@@ -511,6 +513,8 @@ Everything works without a config file. To change defaults, create `$XDG_CONFIG_
 | `issueIds` | List rows of filed items lead with the issue ref (`gh#45  normal  title  #3`) instead of the tdo id; unfiled items are unchanged (default `false`). Override per project with `projects.KEY.issueIds`. |
 | `aliases` | Maps a resolved project key to the key to use instead — e.g. your fork to its upstream, so both share one backlog. |
 | `projects` | Per-project settings, keyed by the resolved project key. `tracker` overrides repository tracker settings, or `false` disables filing; `issueIds` overrides the global setting. See [GitHub issues](#github-issues). |
+
+**Editor support:** [`assets/config.schema.json`](assets/config.schema.json) describes the user config and [`assets/repo-config.schema.json`](assets/repo-config.schema.json) describes `.tdo/config.json`. Add a `"$schema"` key pointing at one (as in the examples above) and editors complete keys and flag typos; `$schema` is ignored by tdo and preserved when tdo rewrites a file.
 
 **Machine-local overrides:** a `config.local.json` next to the config file (`~/.config/tdo/config.local.json`, or `c.local.json` beside `TDO_CONFIG=c.json`) is merged over it, so you can keep `config.json` in your dotfiles and put per-machine settings such as `db` in the local file. Objects (`aliases`, `projects`, and their entries) merge key by key; any other value, including arrays and `tracker: false`, replaces the main file's. Each file is validated on its own, and errors name the file at fault. Tracker approvals (`tdo tracker approve`, Pi's approval prompt) are machine state and always go to `config.local.json`; `tdo tracker revoke` removes the approval from the local file and also clears any older approval left in `config.json`. `tdo db use` writes `config.json`, unless the local file already sets `db`, in which case it updates the local file so the saved choice takes effect. Writes follow symlinks, so a stow-managed config stays a link. `tdo paths` shows both locations.
 

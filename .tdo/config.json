@@ -1,4 +1,5 @@
 {
+  "$schema": "https://raw.githubusercontent.com/sfrieds3/tdo/main/assets/repo-config.schema.json",
   "tracker": {
     "provider": "github",
     "repo": "sfrieds3/tdo",
