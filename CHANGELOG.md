@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.1](https://github.com/sfrieds3/tdo/compare/v0.15.0...v0.15.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **cli:** report only changed items from tdo sync ([#108](https://github.com/sfrieds3/tdo/issues/108)) ([6f02987](https://github.com/sfrieds3/tdo/commit/6f029872705444de961e3fe8d9d841244646f8fe))
+
 ## [0.15.0](https://github.com/sfrieds3/tdo/compare/v0.14.0...v0.15.0) (2026-12-11)
 
 
