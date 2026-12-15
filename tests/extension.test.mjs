@@ -289,6 +289,32 @@ test("/tdo picker: enter works on an item and shows it in the footer until it cl
   assert.deepEqual(h.entries.at(-1), { type: "custom", customType: "tdo-focus", data: null });
 });
 
+test("/tdo picker: typing filters the list, and enter works on the match", async () => {
+  const h = harness({ keys: [["l", "o", "g", ENTER]] });
+  await h.command.handler("rename helpers", h.ctx);
+  await h.command.handler("tidy logging", h.ctx);
+  await h.command.handler("crash on empty input", h.ctx);
+  await h.command.handler("", h.ctx);
+  assert.equal(h.byTitle("tidy logging").status, "doing", "the fuzzy match was selected");
+  assert.equal(h.byTitle("rename helpers").status, "open");
+  assert.equal(h.byTitle("crash on empty input").status, "open");
+  assert.match(h.sent[0].text, /tidy logging/);
+});
+
+test("/tdo picker: backspace edits the filter and esc clears it before closing", async () => {
+  const h = harness({ keys: [["r", "e", "n", "t", "\x7f", ENTER], ["r", "e", "n", "\x1b", "t", "i", "d", "y", ENTER]] });
+  await h.command.handler("rename helpers", h.ctx);
+  await h.command.handler("tidy logging", h.ctx);
+  await h.command.handler("", h.ctx);
+  // "rent" had no match; backspace left "ren", so enter took rename helpers.
+  assert.equal(h.byTitle("rename helpers").status, "doing");
+  assert.equal(h.byTitle("tidy logging").status, "open");
+  await h.command.handler("", h.ctx);
+  // Reopened: esc cleared "ren", so "tidy" matched tidy logging instead of the rename helpers edit.
+  assert.equal(h.byTitle("tidy logging").status, "doing");
+  assert.equal(h.byTitle("rename helpers").title, "rename helpers", "typing never triggered the edit shortcut");
+});
+
 test("/tdo picker keys edit, re-prioritize, close, and delete, then reopen the picker", async () => {
   const h = harness({
     keys: [["e"], ["p"], [DOWN, "x"], [DOWN, "d"], []],
