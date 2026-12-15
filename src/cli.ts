@@ -17,7 +17,7 @@ import { isApproved, resolveTracker, saveApproval, statusPolicy, type EffectiveT
 import { autoIntent, isHumanCommand } from "./trackers/auto.ts";
 import { summarizeLinks, formatSyncSummary } from "./trackers/status.ts";
 import { drainItems } from "./trackers/drain.ts";
-import { pushItem, syncProject, trackerFor, type PushResult } from "./trackers/sync.ts";
+import { pushItem, syncProject, formatSync, trackerFor, type PushResult } from "./trackers/sync.ts";
 import { formatPull, pullProject } from "./trackers/pull.ts";
 import {
   PRIORITIES,
@@ -891,7 +891,7 @@ export function run(argv: string[], io: Io): number {
           return result.errors ? 1 : 0;
         }
         const results = syncProject(db, project().key, resolution.tracker, { warn, env: io.env, retry: values.retry });
-        emit(results, results.length ? results.map((row) => `#${row.id}: ${row.error ?? ("sent" in row ? `${row.sent} operations sent` : row.state)}`).join("\n") : "nothing queued.");
+        emit(results, formatSync(results));
         return results.some((row) => row.error) ? 1 : 0;
       }
       case "push":

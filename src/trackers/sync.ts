@@ -82,6 +82,27 @@ export function pushItem(store: Store, item: Item, config: EffectiveTracker, opt
   return { id: item.id, state: link.state, error: `#${item.id}: ${result.message}${hint}`, ok: false };
 }
 
+/** Human-readable sync output: only rows that changed or failed, then a one-line summary. */
+export function formatSync(results: (PushResult | DrainResult)[]): string {
+  const lines: string[] = [];
+  let sent = 0;
+  let items = 0;
+  for (const row of results) {
+    if (row.error) {
+      lines.push(`#${row.id}: ${row.error.replace(new RegExp(`^#${row.id}:\\s*`), "")}`);
+      continue;
+    }
+    if ("sent" in row && row.sent > 0) {
+      sent += row.sent;
+      items++;
+    } else if ("state" in row && row.url) {
+      lines.push(`#${row.id}: filed ${row.url}`);
+    }
+  }
+  if (sent) lines.push(`synced ${sent} operation${sent === 1 ? "" : "s"} across ${items} item${items === 1 ? "" : "s"}.`);
+  return lines.length ? lines.join("\n") : "nothing queued.";
+}
+
 /** Current-project explicit sync; it never creates awaiting, error, or unknown links. */
 export function syncProject(store: Store, project: string, config: EffectiveTracker, options: PushOptions & { retry?: boolean }): (PushResult | DrainResult)[] {
   if (!isApproved(config)) throw new Error("tracker is not approved; run tdo tracker approve");
