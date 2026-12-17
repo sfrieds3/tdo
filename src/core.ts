@@ -1586,6 +1586,7 @@ export function listItems(db: DatabaseSync, filter: ListFilter = {}): Item[] {
   if (filter.linked) where.push("EXISTS (SELECT 1 FROM links l WHERE l.project_id = i.project_id AND l.item_id = i.id)");
   if (filter.overdue) { where.push("i.due_date IS NOT NULL AND i.due_date < ?"); values.push(today()); }
   const closedFirst = status === "closed" || status === "done" || status === "dropped";
+  // Keep the active status order in sync with STATUS_RANK; done and dropped share a SQL rank.
   const order = closedFirst
     ? "i.closed_at DESC, i.created_at DESC"
     : "CASE i.status WHEN 'doing' THEN 0 WHEN 'open' THEN 1 ELSE 2 END, i.priority, i.created_at, p.key, i.id";
@@ -1738,12 +1739,20 @@ export function formatItemList(items: Item[], options: FormatOptions & { empty?:
 
 const STATUS_RANK: Record<Status, number> = { doing: 0, open: 1, done: 2, dropped: 3 };
 
+export function statusRank(status: Status): number {
+  return STATUS_RANK[status];
+}
+
 /** Most urgent first; within a priority, doing before open, then oldest first. */
 export function byPriority(a: Item, b: Item): number {
   return PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority)
-    || STATUS_RANK[a.status] - STATUS_RANK[b.status]
+    || statusRank(a.status) - statusRank(b.status)
     || a.createdAt.localeCompare(b.createdAt)
     || a.id - b.id;
+}
+
+export function byStatusThenPriority(a: Item, b: Item): number {
+  return statusRank(a.status) - statusRank(b.status) || byPriority(a, b);
 }
 
 /** Keys accepted by `tdo ls --sort`. */
@@ -1760,7 +1769,7 @@ const SORT_COMPARE: Record<SortKey, (a: Item, b: Item) => number> = {
   priority: byPriority,
   created: (a, b) => a.createdAt.localeCompare(b.createdAt),
   updated: (a, b) => a.updatedAt.localeCompare(b.updatedAt),
-  status: (a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status],
+  status: (a, b) => statusRank(a.status) - statusRank(b.status),
   id: (a, b) => a.id - b.id || a.project.localeCompare(b.project),
 };
 
