@@ -28,6 +28,7 @@ import {
   formatItemLine,
   formatGroupedList,
   byPriority,
+  byStatusThenPriority,
   bySort,
   SORT_KEYS,
   parseSortKey,
@@ -1310,12 +1311,6 @@ function askTty(question: string): string {
 
 /** Raised when an interactive pick or edit is cancelled; exits quietly with 130 like fzf. */
 class Cancelled extends Error {}
-
-const STATUS_ORDER: Record<Status, number> = { doing: 0, open: 1, done: 2, dropped: 3 };
-
-function byStatusThenPriority(a: Item, b: Item): number {
-  return STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || byPriority(a, b);
-}
 
 export async function main(): Promise<void> {
   try {
