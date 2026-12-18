@@ -535,6 +535,7 @@ Merging the release PR publishes the release, updates floating tags, and attache
 ```sh
 pnpm install     # dev dependencies (TypeScript, Pi peers for tests)
 just check       # type-check + tests
+just hooks       # enable the commit-msg hook
 ```
 
 Layout: [`src/core.ts`](src/core.ts) holds queries, paths, config, and project resolution; [`src/migrations/`](src/migrations/) owns the schema and migrations; [`src/store.ts`](src/store.ts) provides operation-level local/SSH stores and the internal RPC protocol; [`src/cli.ts`](src/cli.ts) and [`extensions/tdo.ts`](extensions/tdo.ts) are front-ends. `openDb` remains local-only. `createStore(target, { env })` exposes synchronous `call(operation, ...args)` and `close()` for the CLI; `createAsyncStore(target, { env })` has the same typed operations with Promise results and nonblocking SSH for hosts such as Pi. Operations include CRUD/lookups, list/search, counts, tags, projects, schema checking, and migration; exports format `listItems` results. Tests use a fake `ssh` executable invoking the real helper against isolated local files, never live network connections. The agent skill is [`skills/tdo/SKILL.md`](skills/tdo/SKILL.md), and a test checks that every command it documents exists. Tests live in [`tests/`](tests).
@@ -543,7 +544,7 @@ Layout: [`src/core.ts`](src/core.ts) holds queries, paths, config, and project r
 
 Historical migrations are immutable: do not edit [`src/migrations/v2.ts`](src/migrations/v2.ts), [`src/migrations/v3.ts`](src/migrations/v3.ts), [`src/migrations/v4.ts`](src/migrations/v4.ts), or [`src/migrations/v5.ts`](src/migrations/v5.ts), or make them depend on current application helpers. For v6, add a self-contained `src/migrations/v6.ts` conversion, register a `5 -> 6` step in [`src/migrations/index.ts`](src/migrations/index.ts), and bump `SCHEMA` there to 6. Keep the earlier steps: fresh and old databases then follow the same chain (`0 -> 2 -> 3 -> 4 -> 5 -> 6`, `1 -> 2 -> 3 -> 4 -> 5 -> 6`). Steps run inside one `BEGIN IMMEDIATE` transaction; the runner updates `user_version` after each step and takes one pre-upgrade backup for an existing file. Steps must not commit, start transactions, or set `user_version`. Add tests for the new conversion, fresh/upgraded schema equivalence, and rollback of the whole chain on failure, then run `pnpm check`. Local upgrades remain automatic; older remote databases still require `tdo migrate` explicitly.
 
-Commits and PR titles follow [Conventional Commits](https://www.conventionalcommits.org/). [release-please](https://github.com/googleapis/release-please) turns them into a release PR with a changelog; merging it tags the release, moves the `vMAJOR` / `vMAJOR.MINOR` tags, and attaches an npm tarball.
+Commits and PR titles follow [Conventional Commits](https://www.conventionalcommits.org/). [release-please](https://github.com/googleapis/release-please) turns them into a release PR with a changelog; merging it tags the release, moves the `vMAJOR` / `vMAJOR.MINOR` tags, and attaches an npm tarball. `just hooks` enables the local `commit-msg` check, and CI validates every commit in a pull request.
 
 ## License
 
