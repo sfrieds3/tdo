@@ -24,3 +24,7 @@ link:
     ln -sfn "{{justfile_directory()}}/skills/tdo" ~/.agents/skills/tdo
     ln -sfn "{{justfile_directory()}}/skills/tdo" ~/.claude/skills/tdo
     @echo "linked ~/.local/bin/tdo, ~/.agents/skills/tdo, ~/.claude/skills/tdo"
+
+# Enable the repo's git hooks (conventional commit message check).
+hooks:
+    git config core.hooksPath .githooks

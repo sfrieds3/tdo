@@ -14,4 +14,4 @@
 - Run `pnpm install --frozen-lockfile` to set up dependencies and `pnpm check` to run type checking and tests. For a focused run, use `node --test tests/cli.test.mjs` or the relevant file in `tests/`.
 - Use a temporary `TDO_DB`, an isolated `TDO_CONFIG`, and a generic `TDO_PROJECT` for manual CLI tests. Follow existing test fixtures for fake SSH and tracker calls; don't use a real backlog, real credentials, or live services in tests.
 - Treat shipped migrations in `src/migrations/` as immutable. Add a self-contained step in `src/migrations/index.ts` and test existing-data upgrades, fresh/upgraded schema equivalence, and rollback. The migration runner owns the transaction and `user_version`.
-- Use Conventional Commits for commits and PR titles; release-please uses them to determine releases.
+- Use Conventional Commits for commits and PR titles; release-please uses them to determine releases. `just hooks` enables the local commit-msg check.
