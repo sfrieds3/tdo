@@ -2,7 +2,7 @@
 import type { EffectiveTracker } from "./config.ts";
 import { isApproved } from "./config.ts";
 
-export type AutoIntent = { provider: "github"; destination: string; tag: string; authorized: boolean };
+export type AutoIntent = { provider: string; destination: string; tag: string; authorized: boolean };
 
 export function isHumanCommand(tty: boolean, source: string): boolean {
   return tty && (source === "cli" || source === "user");

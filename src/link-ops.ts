@@ -28,6 +28,12 @@ export function enqueueLinked(db: DatabaseSync, key: ItemKey, op: LinkOp["op"], 
   for (const link of links) enqueueOp(db, key, link.provider, op, reason, noteSeq);
 }
 
+/** An update for changes only external providers carry (priority, status, due date); GitHub issues have nowhere to put them. */
+export function enqueueItemChange(db: DatabaseSync, key: ItemKey): void {
+  const links = db.prepare("SELECT provider FROM links WHERE project_id = ? AND item_id = ? AND state IN ('open','closed') AND provider <> 'github'").all(key.projectId, key.id) as { provider: string }[];
+  for (const link of links) enqueueOp(db, key, link.provider, "update");
+}
+
 export function leaseLinkOps(db: DatabaseSync, key: ItemKey, provider: string, owner: string, expected?: Pick<Link, "destination" | "externalId" | "url" | "createdAt">): boolean {
   const now = new Date().toISOString();
   return !!db.prepare(`UPDATE links SET drain_owner = ?, drain_until = ? WHERE ${WHERE} AND state IN ('open','closed') AND (drain_owner IS NULL OR drain_until < ?)${expected ? " AND destination = ? AND external_id IS ? AND url IS ? AND created_at = ?" : ""}`)

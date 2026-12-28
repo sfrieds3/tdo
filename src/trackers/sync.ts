@@ -7,16 +7,12 @@ import { isApproved } from "./config.ts";
 import type { Item, Link } from "../core.ts";
 import type { Store } from "../store.ts";
 import type { EffectiveTracker } from "./config.ts";
-import { githubTracker } from "./github.ts";
+import { itemPayload, trackerFor } from "./factory.ts";
 import { issueLabels, renderIssue } from "./content.ts";
 export { issueLabels, renderIssue } from "./content.ts";
 import type { Tracker } from "./types.ts";
 
 export type PushResult = { id: number; state: Link["state"] | "skipped"; url?: string; error?: string; ok: boolean };
-
-export function trackerFor(destination: string, env?: NodeJS.ProcessEnv): Tracker {
-  return githubTracker({ destination, env });
-}
 
 function linkOf(item: Item, provider: string): Link | undefined {
   return item.links.find((link) => link.provider === provider);
@@ -54,11 +50,11 @@ export function pushItem(store: Store, item: Item, config: EffectiveTracker, opt
   const destination = existing?.destination ?? config.destination;
   const claim = store.call("claimLinkCreate", item, provider, destination, options.force ? "force" : "create");
   if (!claim.token) return report(item, claim.link);
-  const tracker = (options.tracker ?? ((target) => trackerFor(target, options.env)))(destination);
+  const tracker = (options.tracker ?? ((target) => trackerFor(config, target, options.env)))(destination);
   const issue = renderIssue(item, issueLabels(item, config));
-  const result = tracker.create(issue);
+  const result = tracker.create({ ...issue, ...itemPayload(store, item, config) });
   const outcome = result.ok
-    ? { ok: true as const, externalId: result.value.id, url: result.value.url, snapshot: { title: item.title, body: item.body, fileRef: item.fileRef, tags: item.tags }, labels: issue.labels }
+    ? { ok: true as const, externalId: result.value.id, url: result.value.url, snapshot: { title: item.title, body: item.body, fileRef: item.fileRef, tags: item.tags, updatedAt: item.updatedAt }, labels: issue.labels }
     : { ok: false as const, kind: result.kind, message: result.message };
   let link: Link | undefined;
   try {
