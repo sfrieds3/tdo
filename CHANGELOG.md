@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/sfrieds3/tdo/compare/v0.17.0...v0.18.0) (2026-12-28)
+
+
+### Features
+
+* add a global default tracker and external providers ([#117](https://github.com/sfrieds3/tdo/issues/117)) ([b00933f](https://github.com/sfrieds3/tdo/commit/b00933f777db8203d4f63621ecd70b7995cb2354))
+
 ## [0.17.0](https://github.com/sfrieds3/tdo/compare/v0.16.0...v0.17.0) (2026-12-15)
 
 
