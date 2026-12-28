@@ -24,6 +24,33 @@ function harness(extra = {}) {
   return tdo;
 }
 
+test("a flag the command does not use is a usage error before anything changes", () => {
+  const tdo = harness();
+  tdo("add", "keep");
+  tdo("add", "other");
+  for (const [argv, message] of [
+    [["count", "-a"], /^tdo count does not accept -a\/--all\.$/],
+    [["merge", "1", "2", "--dry-run"], /^tdo merge does not accept --dry-run\.$/],
+    [["done", "1", "-p", "high", "--purge"], /^tdo done does not accept -p\/--priority, --purge\.$/],
+    [["add", "nope", "--title", "x"], /^tdo add does not accept --title\.$/],
+    [["sync", "--dry-run"], /^tdo sync without --pull does not accept --dry-run\.$/],
+    [["tracker", "status", "--yes"], /^tdo tracker status does not accept -y\/--yes\.$/],
+    [["help", "--bogus"], /Unknown option '--bogus'/],
+  ]) assert.throws(() => tdo(...argv), { message }, argv.join(" "));
+  assert.deepEqual(tdo("ls", "--json").json().map((item) => [item.title, item.status]), [["keep", "open"], ["other", "open"]]);
+  // Global flags, including the --no-* safety flags, are accepted everywhere.
+  assert.equal(tdo("count", "--json", "--no-sync", "--no-float", "-C", tdo.dir, "--db", tdo.env.TDO_DB, "--project", PROJECT).code, 0);
+});
+
+test("unknown and unused flags both exit 2 from the entry point", () => {
+  const { env } = harness();
+  for (const flag of ["--bogus", "--purge"]) {
+    const result = spawnSync(process.execPath, [SCRIPT, "count", flag], { env: { ...process.env, ...env }, encoding: "utf8" });
+    assert.equal(result.status, 2, flag);
+    assert.match(result.stderr, /run `tdo help` for usage/);
+  }
+});
+
 test("add, list, edit, close, and export round-trip", () => {
   const tdo = harness();
   const added = tdo("add", "fix", "flaky", "test", "!high", "#ci", "-t", "tests", "-f", "src/a.ts:3", "--json").json();

@@ -164,7 +164,7 @@ Item ids are numbered per project, so every repo's backlog starts at `#1`. `3` o
 
 Leave the id out of `show`, `edit`, `start`, `done`, `drop`, `reopen`, `note`, `push`, `rm`, or `restore` and tdo opens fzf to pick it (`tab` marks several for the status commands and `push`; `reopen` offers closed items). Add `-a` to pick across projects. Without fzf or a terminal, the id is required.
 
-Global options: `--db TARGET` for a one-off local or SSH database override, `--json` for machine-readable output, `--project KEY` to target another project, `-C DIR` to resolve the project from another directory, `-a` / `--all` to span every project. `add` also takes `--source NAME` (or `TDO_SOURCE`) to record who added the item; it defaults to `cli`.
+Global options: `--db TARGET` for a one-off local or SSH database override, `--json` for machine-readable output, `--project KEY` to target another project, `-C DIR` to resolve the project from another directory, `-a` / `--all` to span every project. `add` also takes `--source NAME` (or `TDO_SOURCE`) to record who added the item; it defaults to `cli`. A flag the command doesn't use is a usage error (exit status 2) rather than being ignored; `--no-sync` and `--no-float` are accepted everywhere.
 
 `tdo project` shows the resolved project key and `tdo paths` shows where the database and config live.
 
