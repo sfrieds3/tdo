@@ -236,7 +236,20 @@ tdo sync --pull --dry-run    # show what a pull would change
 
 Repository settings require **your approval**, saved in your local user config (`config.local.json`). Approval pins the normalized repository settings and resolved destination; changing either requires approval again. An interactive `push` can ask for approval, but scripts must first review `tracker status` and explicitly run `tdo tracker approve --yes`. `tdo tracker revoke` removes approval without deleting existing links or issues. `tracker status` can check `gh` health, but only an explicit `push` creates an issue.
 
-To keep tracker settings private, put them under `projects.<project-key>.tracker` in your [user config](#configuration):
+To use one tracker everywhere, set a top-level `tracker` default in your [user config](#configuration). It only sets where `tdo push` files: nothing is filed until you push, so `mode: "auto-on-tag"` is rejected here (set it in a repository block or `projects.<key>.tracker`). It otherwise takes the same keys as a repository block, needs `provider`, and needs no approval:
+
+```json
+{
+  "tracker": {
+    "provider": "github",
+    "labels": ["backlog"]
+  }
+}
+```
+
+The default applies only to projects whose repository has no `tracker` block. A repository block replaces it entirely (no keys carry over) and needs approval as usual; until approved, nothing is filed, and the default is not used in its place. Leave `repo` out to file in each project's own `github.com/OWNER/REPO`; the default is then ignored for other projects. Setting `repo` sends every such project's issues to that one repository. `projects.<key>.tracker` overrides the default for one project, or disables it with `false`. Note that this covers repositories you don't own: `tdo push` there files issues upstream.
+
+To keep one project's tracker settings private, put them under `projects.<project-key>.tracker` in your [user config](#configuration):
 
 ```json
 {
@@ -258,6 +271,45 @@ User settings override individual repository settings; labels replace the whole 
 
 A new issue contains the title and body, plus the file reference if present, without tdo identifiers or notes. Its labels are the configured `labels` plus the item's tags, except the tracker `tag` itself. Notes written before creation completes are never back-posted. Concurrent edits during creation are reconciled against the current item atomically; already-done/dropped items can be filed and are then closed when `closeOnDone` is true. Pushing an already-filed item returns its existing link rather than creating another issue. Existing links retain their original destination if configuration changes; `tracker status` lists destination and last-synced status mismatches.
 
+#### External providers
+
+A provider is a program that connects tdo to a tracker tdo knows nothing about. Its code stays wherever you keep it, in any language. Register it in your [user config](#configuration), then use its name as a tracker's `provider`:
+
+```json
+{
+  "providers": { "demo": { "command": ["demo-tdo-provider"] } },
+  "tracker": { "provider": "demo" }
+}
+```
+
+`command` is a program name on `PATH`, or an absolute or `~/` path, followed by any arguments. Only your user config can set it: a repository block may pick a registered provider and set `repo` and `options` (both covered by approval), but can never make tdo run a new program. `repo` is any string the provider understands and defaults to the project key; `options` is passed through untouched. Everything else works as for GitHub: nothing is filed until `tdo push` (or `auto-on-tag`), changes sync afterwards, and `tdo sync --pull` reads back.
+
+tdo runs the program once per operation, in your home directory with your environment, writes one JSON request to stdin, and expects one JSON response on stdout within 15 seconds:
+
+```json
+{ "protocol": 1, "method": "create", "destination": "github.com/example/widgets", "options": {}, "params": {} }
+{ "ok": true, "value": { "id": "D-1", "url": "https://example.com/D-1" } }
+{ "ok": false, "kind": "attention", "message": "log in first" }
+```
+
+| Method | `params` | `value` |
+|---|---|---|
+| `check` | none | none |
+| `create` | `title`, `body`, `labels`, `item` | `id`, `url` (optional) |
+| `update` | `id`, `title`, `body`, `addLabels?`, `removeLabels?`, `item` | none |
+| `close` | `id`, `reason` (`completed` or `not planned`), `item` | none |
+| `reopen` | `id`, `item` | none |
+| `comment` | `id`, `body`, `item` | none |
+| `get` | `id` | `issue` |
+| `list` | `state?`, `limit?` | `issues` |
+| `parseUrl` | `url` | `destination`, `id` |
+
+`item` is the whole item as it is now: `id`, `project`, `title`, `body`, `priority`, `status`, `dueDate`, `tags`, `fileRef`, `notes`, `history`, `source`, `sessionId`, `host`, `createdAt`, `updatedAt`, and `closedAt`. `title`, `body`, and `labels` beside it are what a GitHub issue would get. Changes to priority, status, or due date send an `update` too. An `issue` is `{ "id", "title", "body", "state": "open" | "closed", "labels", "url" }`.
+
+A failure's `kind` is `attention` (fix something, then `tdo sync --retry`), `retryable`, or `uncertain` (a create that may have happened, so it is never repeated automatically). A crash, timeout, or unreadable response is `uncertain` for `create` and `retryable` otherwise. Delivery is at least once, so `update`, `close`, and `reopen` should be idempotent. `get`, `list` (for `sync --pull`), and `parseUrl` (for `push --attach`) are optional: answer `{ "ok": false, "kind": "attention", "message": "unsupported" }`.
+
+Filed items answer to `demo:D-1`. Pull brings back open/closed, title, body, and new items with their labels, as for GitHub; priority and due date are not read back. With an SSH database the provider runs on your machine, and the database host needs the same tdo release.
+
 #### Lifecycle sync
 
 - Title, body, file-reference and tag edits queue an issue update. Title and body are last-write-wins in each direction: a later tdo edit overwrites GitHub edits, and `sync --pull` only brings GitHub edits back when nothing local is queued.
@@ -266,7 +318,7 @@ A new issue contains the title and body, plus the file reference if present, wit
 - Item changes, notes and delivery intent commit together before any GitHub call. A tracker or SSH delivery failure never rolls back or fails an ordinary local mutation; warnings go to stderr, and `--json` stdout remains one document describing the committed local result.
 - Ordinary edit/status/note commands attempt at most five operations in total. `--no-sync` leaves all intent saved for later. `tdo sync [--retry]` drains only the current project, with no five-operation cap, and never auto-retries an unknown create or creates an awaiting-approval item.
 - Delivery requires a currently approved effective tracker config. Revoked, changed, invalid or disabled settings leave operations queued. Re-approval allows delivery to each link's persisted destination, even if the newly approved destination differs.
-- Cross-project `done`, `drop`, and `reopen` on filed items require a resolvable user-only tracker policy for that project (a repository approval hash alone is not enough). Otherwise the whole selection is refused before any writes: run from its project checkout or configure its project tracker in your user config. The current checkout's `closeOnDone` never applies to foreign items; unlinked items and `start` remain usable across projects.
+- Cross-project `done`, `drop`, and `reopen` on filed items require a resolvable user-only tracker policy for that project (neither a repository approval hash nor the global default is enough). Otherwise the whole selection is refused before any writes: run from its project checkout or configure its project tracker in your user config. The current checkout's `closeOnDone` never applies to foreign items; unlinked items and `start` remain usable across projects.
 - Per-link leases serialize drainers; operations keep their sequence across restarts and acknowledgements. Only consecutive, unleased updates coalesce; close/reopen history is preserved. A failed operation blocks the rest of its link but not other links. Crashed drainers' leases expire after 60 seconds.
 - Network/timeouts/rate limits are retried by later commands. Permission/auth/not-found failures, or five failed attempts, need attention and block delivery until `tdo sync --retry` explicitly resets them. Fix the cause first; `show` and `tracker status` explain queued/attention counts.
 - Updates, close and reopen are idempotent and delivered at least once. **A comment may be posted twice if its response or local acknowledgement is lost.** tdo cannot cancel an already-running GitHub call when a lease expires; stale owners cannot acknowledge or reorder the saved queue.
@@ -511,6 +563,8 @@ Everything works without a config file. To change defaults, create `$XDG_CONFIG_
 | `worktree` | Pi `/tdo` "work on it" asks the agent to work in a new git worktree and branch, which it names (default `false`). |
 | `statusline` | Pi footer always shows open/urgent/awaiting counts (default `false`: it shows only the item this session is working on). |
 | `issueIds` | List rows of filed items lead with the issue ref (`gh#45  normal  title  #3`) instead of the tdo id; unfiled items are unchanged (default `false`). Override per project with `projects.KEY.issueIds`. |
+| `providers` | External tracker programs by name. See [External providers](#external-providers). |
+| `tracker` | Default tracker for projects without a repository `tracker` block; `false` turns it off. See [GitHub issues](#github-issues). |
 | `aliases` | Maps a resolved project key to the key to use instead — e.g. your fork to its upstream, so both share one backlog. |
 | `projects` | Per-project settings, keyed by the resolved project key. `tracker` overrides repository tracker settings, or `false` disables filing; `issueIds` overrides the global setting. See [GitHub issues](#github-issues). |
 

@@ -5,28 +5,28 @@ import type { LinkOp } from "../link-ops.ts";
 import type { Store } from "../store.ts";
 import { isApproved, type EffectiveTracker } from "./config.ts";
 import { issueLabels, labelDelta, renderIssue } from "./content.ts";
-import { githubTracker } from "./github.ts";
+import { itemPayload, trackerFor } from "./factory.ts";
 import type { Tracker, TrackerResult } from "./types.ts";
 
 export type DrainOptions = { warn: (message: string) => void; env?: NodeJS.ProcessEnv; tracker?: (destination: string) => Tracker; limit?: number };
 export type DrainResult = { id: number; sent: number; attempted: number; error?: string };
 
 /** `labels` is the new record of tdo-applied labels after a delivered update. */
-function deliver(tracker: Tracker, link: Link, item: Item, op: LinkOp, config: EffectiveTracker): TrackerResult<{ labels?: string[] }> {
+function deliver(tracker: Tracker, link: Link, item: Item, op: LinkOp, config: EffectiveTracker, payload: ReturnType<typeof itemPayload>): TrackerResult<{ labels?: string[] }> {
   const id = link.externalId!;
   const done = (result: TrackerResult<void>): TrackerResult<{ labels?: string[] }> => (result.ok ? { ok: true, value: {} } : result);
   switch (op.op) {
     case "update": {
       const { title, body, labels } = renderIssue(item, issueLabels(item, config));
       const delta = labelDelta(link.labels, labels);
-      const result = tracker.update(id, { title, body, ...(delta.add.length ? { addLabels: delta.add } : {}), ...(delta.remove.length ? { removeLabels: delta.remove } : {}) });
+      const result = tracker.update(id, { title, body, ...payload, ...(delta.add.length ? { addLabels: delta.add } : {}), ...(delta.remove.length ? { removeLabels: delta.remove } : {}) });
       return result.ok ? { ok: true, value: { labels } } : result;
     }
-    case "close": return done(tracker.close(id, op.reason === "not planned" ? "not planned" : "completed"));
-    case "reopen": return done(tracker.reopen(id));
+    case "close": return done(tracker.close(id, op.reason === "not planned" ? "not planned" : "completed", payload.item));
+    case "reopen": return done(tracker.reopen(id, payload.item));
     case "comment": {
       const note = item.notes.find((note) => note.seq === op.noteSeq);
-      return note ? done(tracker.comment(id, note.body)) : { ok: false, kind: "attention", message: "queued note is missing" };
+      return note ? done(tracker.comment(id, note.body, payload.item)) : { ok: false, kind: "attention", message: "queued note is missing" };
     }
   }
 }
@@ -40,7 +40,7 @@ export function drainLink(store: Store, item: Item, link: Link, config: Effectiv
   try {
     leased = store.call("leaseLinkOps", item, link.provider, owner, { destination: link.destination, externalId: link.externalId, url: link.url, createdAt: link.createdAt });
     if (!leased) return result;
-    const tracker = (options.tracker ?? ((destination) => githubTracker({ destination, env: options.env })))(link.destination);
+    const tracker = (options.tracker ?? ((destination) => trackerFor(config, destination, options.env)))(link.destination);
     while (result.attempted < (options.limit ?? Infinity)) {
       const op = store.call("nextLinkOp", item, link.provider, owner);
       if (!op) break;
@@ -50,7 +50,7 @@ export function drainLink(store: Store, item: Item, link: Link, config: Effectiv
       // The saved link carries the latest record of labels tdo applied.
       const currentLink = current.links.find((candidate) => candidate.provider === link.provider) ?? link;
       result.attempted++;
-      const delivered = deliver(tracker, { ...link, labels: currentLink.labels }, current, op, config);
+      const delivered = deliver(tracker, { ...link, labels: currentLink.labels }, current, op, config, itemPayload(store, current, config));
       if (!delivered.ok) {
         store.call("failOp", item, link.provider, owner, op.seq, delivered.kind === "attention", delivered.message);
         result.error = delivered.message;

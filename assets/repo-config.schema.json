@@ -23,17 +23,22 @@
   "$defs": {
     "tracker": {
       "type": "object",
-      "description": "GitHub issue tracker settings. In .tdo/config.json they are committed with the repository and need approval; under projects.<key>.tracker in the user config they override the repository settings.",
+      "description": "Issue tracker settings. In .tdo/config.json they are committed with the repository and need approval; under projects.<key>.tracker in the user config they override the repository settings.",
       "additionalProperties": false,
       "properties": {
         "provider": {
-          "enum": ["github"],
-          "description": "Issue tracker provider."
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "description": "github, or the name of a provider registered under providers in the user config."
         },
         "repo": {
           "type": "string",
-          "pattern": "^(?:[A-Za-z0-9.-]+\\.[A-Za-z]{2,}(?::[0-9]+)?/)?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\\.git)?$",
-          "description": "Destination as OWNER/REPO or HOST/OWNER/REPO. Omit it to derive the destination from a github.com/OWNER/REPO project key; other project keys require it."
+          "minLength": 1,
+          "description": "Destination. For github: OWNER/REPO or HOST/OWNER/REPO, derived from a github.com/OWNER/REPO project key when omitted. For an external provider: any string it understands (default: the project key)."
+        },
+        "options": {
+          "type": "object",
+          "description": "Passed through to an external provider; ignored for github."
         },
         "mode": {
           "enum": ["manual", "auto-on-tag"],

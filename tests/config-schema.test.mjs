@@ -52,6 +52,8 @@ const USER_EXAMPLES = {
   worktree: true,
   statusline: true,
   issueIds: true,
+  tracker: { provider: "github" },
+  providers: { demo: { command: ["demo-tdo-provider"] } },
   projects: { "github.com/example/widgets": { tracker: { provider: "github", labels: ["backlog"] }, issueIds: true } },
 };
 

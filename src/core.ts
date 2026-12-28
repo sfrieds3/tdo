@@ -13,7 +13,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type * as Sqlite from "node:sqlite";
 import { transaction } from "./transaction.ts";
-import { enqueueLinked, enqueueOp, queueCounts } from "./link-ops.ts";
+import { enqueueItemChange, enqueueLinked, enqueueOp, queueCounts } from "./link-ops.ts";
 import { promisify } from "node:util";
 import { migrateDb } from "./migrations/index.ts";
 import { parseGithubIssueUrl } from "./trackers/github.ts";
@@ -542,6 +542,10 @@ export type Config = {
   statusline?: boolean;
   /** Lead list rows of filed items with their issue ref (`gh#45`); per-project `issueIds` overrides it. */
   issueIds?: boolean;
+  /** Default tracker for projects whose repo has no `tracker` block; validated by its consumers. */
+  tracker?: unknown;
+  /** External tracker providers by name; validated by the tracker code. */
+  providers?: Record<string, unknown>;
   /** Per-project settings keyed by resolved project key; `tracker` is validated by its consumers. */
   projects?: Record<string, { tracker?: unknown; issueIds?: boolean }>;
 };
@@ -677,7 +681,7 @@ export async function loadConfigAsync(env: NodeJS.ProcessEnv = process.env, home
 }
 
 function parseConfig(parsed: Record<string, unknown>, file: string, home: string): Config {
-  const { db, aliases, perProject, floating, worktree, statusline, issueIds, projects } = parsed as { db?: unknown; aliases?: unknown; perProject?: unknown; floating?: unknown; worktree?: unknown; statusline?: unknown; issueIds?: unknown; projects?: unknown };
+  const { db, aliases, perProject, floating, worktree, statusline, issueIds, tracker, providers, projects } = parsed as { db?: unknown; aliases?: unknown; perProject?: unknown; floating?: unknown; worktree?: unknown; statusline?: unknown; issueIds?: unknown; tracker?: unknown; providers?: unknown; projects?: unknown };
   const isObject = (value: unknown) => !!value && typeof value === "object" && !Array.isArray(value);
   if (projects !== undefined && (!isObject(projects) || !Object.values(projects as object).every(isObject))) throw new Error(`${file}: "projects" must map project keys to objects.`);
   if (floating !== undefined && typeof floating !== "boolean") throw new Error(`${file}: "floating" must be a boolean.`);
@@ -700,6 +704,8 @@ function parseConfig(parsed: Record<string, unknown>, file: string, home: string
     ...(worktree !== undefined ? { worktree: worktree as boolean } : {}),
     ...(statusline !== undefined ? { statusline: statusline as boolean } : {}),
     ...(issueIds !== undefined ? { issueIds: issueIds as boolean } : {}),
+    ...(tracker !== undefined ? { tracker } : {}),
+    ...(providers !== undefined ? { providers: providers as Record<string, unknown> } : {}),
     ...(projects !== undefined ? { projects: projects as Record<string, { tracker?: unknown; issueIds?: boolean }> } : {}),
   };
 }
@@ -881,20 +887,28 @@ const PREFIX_PROVIDER = Object.fromEntries(Object.entries(ISSUE_PREFIX).map(([pr
 
 export type IssueRef = { provider: string; externalId: string; destination?: string };
 
-/** `gh#45` or a GitHub issue URL; undefined for anything else (including plain tdo ids). */
+/** `gh#45`, a GitHub issue URL, or `PROVIDER:ID` for an external provider; undefined for anything else (including plain tdo ids). */
 export function parseIssueRef(ref: string): IssueRef | undefined {
   const text = ref.trim();
   const short = /^([a-z]+)#(\d+)$/i.exec(text);
   const provider = short ? PREFIX_PROVIDER[short[1]!.toLowerCase()] : undefined;
   if (short && provider && Number(short[2]) > 0) return { provider, externalId: String(Number(short[2])) };
   const url = parseGithubIssueUrl(text);
-  return url ? { provider: "github", externalId: url.id, destination: url.destination } : undefined;
+  if (url) return { provider: "github", externalId: url.id, destination: url.destination };
+  const external = /^([a-z][a-z0-9-]*):(?!\/\/)([^#\s]+)$/.exec(text);
+  return external && external[1] !== "github" ? { provider: external[1]!, externalId: external[2]! } : undefined;
 }
 
-/** `gh#45` for a filed link; undefined while it has no issue yet. */
+/** `gh#45`, or `demo:ID`, naming an external item. */
+export function refFor(provider: string, externalId: string): string {
+  const prefix = ISSUE_PREFIX[provider];
+  return prefix ? `${prefix}#${externalId}` : `${provider}:${externalId}`;
+}
+
+/** The ref of a filed link; undefined while it has no issue yet. */
 export function issueRef(link: Pick<Link, "provider" | "externalId" | "state">): string | undefined {
   if (!link.externalId || (link.state !== "open" && link.state !== "closed")) return undefined;
-  return `${ISSUE_PREFIX[link.provider] ?? link.provider}#${link.externalId}`;
+  return refFor(link.provider, link.externalId);
 }
 
 /** URLs name their repository, so they match in any project; short refs match in `project` only. */
@@ -902,7 +916,7 @@ function findByIssue(db: DatabaseSync, issue: IssueRef, project: string): Item |
   const rows = (issue.destination
     ? db.prepare("SELECT l.project_id, l.item_id FROM links l WHERE l.provider = ? AND l.external_id = ? AND lower(l.destination) = lower(?) AND l.state IN ('open','closed')").all(issue.provider, issue.externalId, issue.destination)
     : db.prepare("SELECT l.project_id, l.item_id FROM links l JOIN projects p ON p.id = l.project_id WHERE l.provider = ? AND l.external_id = ? AND p.key = ? AND l.state IN ('open','closed')").all(issue.provider, issue.externalId, project)) as { project_id: string; item_id: number }[];
-  const label = issue.destination ? `${issue.destination}#${issue.externalId}` : `${ISSUE_PREFIX[issue.provider] ?? issue.provider}#${issue.externalId}`;
+  const label = issue.destination ? `${issue.destination}#${issue.externalId}` : refFor(issue.provider, issue.externalId);
   if (!rows.length) return new Error(`No tdo item is linked to ${label}${issue.destination ? "" : ` in ${project}`}.`);
   if (rows.length > 1) return new Error(`${label} is linked to several tdo items; use a tdo id instead.`);
   return requireItem(db, { projectId: rows[0]!.project_id, id: Number(rows[0]!.item_id) });
@@ -974,6 +988,7 @@ function applyItemUpdate(db: DatabaseSync, key: ItemKey, patch: ItemPatch, inten
     if (title !== undefined && title !== item.title) recordEvent(db, key, "title", item.title, title, null, timestamp);
     if (priority !== undefined && priority !== item.priority) recordEvent(db, key, "priority", item.priority, priority, null, timestamp);
     if (sync && (patch.title !== undefined || patch.body !== undefined || patch.fileRef !== undefined || tagsChanged)) enqueueLinked(db, key, "update");
+    else if (sync && ((priority !== undefined && priority !== item.priority) || (patch.dueDate !== undefined && patch.dueDate !== item.dueDate))) enqueueItemChange(db, key);
     persistAutoIntent(db, key, intent);
   });
   return requireItem(db, key);
@@ -1039,6 +1054,9 @@ function applyStatus(db: DatabaseSync, key: ItemKey, status: Status, note: strin
     const wasClosed = item.status === "done" || item.status === "dropped";
     if (sync && closeOnDone && closed && item.status !== status) enqueueLinked(db, key, "close", status === "done" ? "completed" : "not planned");
     if (sync && closeOnDone && wasClosed && !closed) enqueueLinked(db, key, "reopen");
+    // Transitions an issue can't express (open <-> doing, or with closeOnDone off) still reach external providers.
+    const sentState = closeOnDone && (closed || wasClosed);
+    if (sync && !sentState && item.status !== status) enqueueItemChange(db, key);
   });
   return requireItem(db, key);
 }
@@ -1109,7 +1127,7 @@ export function claimLinkCreate(db: DatabaseSync, key: ItemKey, provider: string
 }
 
 /** The item content a create rendered; `tags` is optional for callers that predate tag sync. */
-export type CreateSnapshot = Pick<Item, "title" | "body" | "fileRef"> & { tags?: string[] };
+export type CreateSnapshot = Pick<Item, "title" | "body" | "fileRef"> & { tags?: string[]; updatedAt?: string };
 
 export type CreateOutcome =
   | { ok: true; externalId: string; url: string; snapshot?: CreateSnapshot; labels?: string[] }
@@ -1137,7 +1155,8 @@ export function finishLinkCreate(db: DatabaseSync, key: ItemKey, provider: strin
 function reconcileCreatedLink(db: DatabaseSync, key: ItemKey, provider: string, closeOnDone: boolean, snapshot?: CreateSnapshot): void {
   const current = requireItem(db, key);
   const tagsChanged = snapshot?.tags !== undefined && normalizeTags(snapshot.tags).join(",") !== current.tags.join(",");
-  if (!snapshot || current.title !== snapshot.title || current.body !== snapshot.body || current.fileRef !== snapshot.fileRef || tagsChanged) enqueueOp(db, key, provider, "update");
+  const externalChanged = provider !== "github" && snapshot?.updatedAt !== undefined && snapshot.updatedAt !== current.updatedAt;
+  if (!snapshot || current.title !== snapshot.title || current.body !== snapshot.body || current.fileRef !== snapshot.fileRef || tagsChanged || externalChanged) enqueueOp(db, key, provider, "update");
   if (closeOnDone && (current.status === "done" || current.status === "dropped")) enqueueOp(db, key, provider, "close", current.status === "done" ? "completed" : "not planned");
 }
 

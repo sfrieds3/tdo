@@ -17,7 +17,8 @@ import { isApproved, resolveTracker, saveApproval, statusPolicy, type EffectiveT
 import { autoIntent, isHumanCommand } from "./trackers/auto.ts";
 import { summarizeLinks, formatSyncSummary } from "./trackers/status.ts";
 import { drainItems } from "./trackers/drain.ts";
-import { pushItem, syncProject, formatSync, trackerFor, type PushResult } from "./trackers/sync.ts";
+import { pushItem, syncProject, formatSync, type PushResult } from "./trackers/sync.ts";
+import { providerLabel, trackerFor } from "./trackers/factory.ts";
 import { formatPull, pullProject } from "./trackers/pull.ts";
 import {
   PRIORITIES,
@@ -84,7 +85,7 @@ usage:
                             --overdue: active items due before today
                             truncated results show a notice (stderr with --json)
   tdo show [id]             ids are per project: 3 or #3 here, NAME#3 or KEY#3 elsewhere;
-                            a filed item also answers to gh#45 or its issue URL
+                            a filed item also answers to gh#45 or its issue URL (PROVIDER:ID elsewhere)
   tdo log [id]              an item's history (status, priority and title changes), newest first
   tdo edit [id] [--title T] [-p PRIO] [-t +tag,~tag] [-b BODY] [-f REF] [--due DATE]
                             ~tag removes a tag (quote a leading ~: -t '~tag')
@@ -162,7 +163,7 @@ skill options:
 priorities: ${PRIORITIES.join(", ")} (prefixes and 0-3 accepted)
 statuses:   ${STATUS_FILTERS.join(", ")} (ls default: active = open + doing)
 files:      database $XDG_DATA_HOME/tdo/tdo.db (default ~/.local/share/tdo/tdo.db)
-            config   $XDG_CONFIG_HOME/tdo/config.json (optional; keys: db, aliases, perProject, floating, worktree, issueIds, projects)
+            config   $XDG_CONFIG_HOME/tdo/config.json (optional; keys: db, aliases, perProject, floating, worktree, issueIds, tracker, providers, projects)
             repo     .tdo/config.json at the repo root (optional; keys: project, tracker)
 env:        TDO_DB, TDO_CONFIG, TDO_PROJECT, TDO_SOURCE (who is adding: cli, claude, codex, ...),
             TDO_FZF_OPTS (extra fzf flags), NO_COLOR / FORCE_COLOR`;
@@ -888,7 +889,7 @@ export function run(argv: string[], io: Io): number {
           const limit = values.limit === undefined ? 200 : Number(values.limit);
           if (!Number.isSafeInteger(limit) || limit <= 0) throw new UsageError("--limit must be a positive whole number.");
           const result = pullProject(db, project().key, resolution.tracker, { env: io.env, limit, labels: !values["no-labels"], dryRun: !!values["dry-run"] });
-          emit(result, formatPull(result));
+          emit(result, formatPull(result, resolution.tracker.provider));
           return result.errors ? 1 : 0;
         }
         const results = syncProject(db, project().key, resolution.tracker, { warn, env: io.env, retry: values.retry });
@@ -1046,8 +1047,9 @@ function ttyConfirm(question: string): boolean | undefined {
 }
 
 function describeTracker(tracker: EffectiveTracker): string[] {
-  const from = (key: keyof EffectiveTracker["sources"]) => (tracker.sources[key] === "user" ? "  (your config)" : "");
+  const from = (key: keyof EffectiveTracker["sources"]) => (tracker.sources[key] === "user" ? "  (your config)" : tracker.sources[key] === "global" ? "  (your global default)" : "");
   return [
+    ...(tracker.options ? [`options:     ${JSON.stringify(tracker.options)}${from("options")}`] : []),
     `provider:    ${tracker.provider}${from("provider")}`,
     `destination: ${tracker.destination}${from("repo")}`,
     `mode:        ${tracker.mode}${from("mode")}`,
@@ -1069,7 +1071,7 @@ function approve(tracker: EffectiveTracker, projectKey: string, options: { io: I
   if (tracker.approval === "user-only" || tracker.approval === "approved") return true;
   if (!options.yes) {
     const ask = options.io.confirm ?? ttyConfirm;
-    options.warn([`${projectKey}: .tdo/config.json wants to file issues with your gh credentials:`, ...describeTracker(tracker).map((line) => `  ${line}`)].join("\n"));
+    options.warn([`${projectKey}: .tdo/config.json wants to file issues with ${tracker.command ? `your ${tracker.provider} provider` : "your gh credentials"}:`, ...describeTracker(tracker).map((line) => `  ${line}`)].join("\n"));
     const answer = ask("Approve?");
     if (answer === undefined) throw new UsageError("no terminal to confirm on; review with `tdo tracker status` and run `tdo tracker approve --yes`.");
     if (!answer) return false;
@@ -1087,12 +1089,12 @@ function trackerCommand(args: string[], ctx: TrackerCommandContext): number {
   const { tracker } = ctx;
   if (sub === "status") {
     if (tracker.kind !== "ok") {
-      const text = tracker.kind === "none" ? "no tracker configured (add a \"tracker\" block to .tdo/config.json)" : tracker.kind === "disabled" ? "tracker disabled in your config" : `invalid tracker config: ${tracker.error}`;
+      const text = tracker.kind === "none" ? tracker.reason ?? "no tracker configured (add a \"tracker\" block to .tdo/config.json or your config)" : tracker.kind === "disabled" ? "tracker disabled in your config" : `invalid tracker config: ${tracker.error}`;
       ctx.emit({ project: ctx.project.key, tracker: tracker.kind, ...(tracker.kind === "invalid" ? { error: tracker.error } : {}) }, `${ctx.project.key}: ${text}`);
       return tracker.kind === "invalid" ? 1 : 0;
     }
     const config = tracker.tracker;
-    const health = trackerFor(config.destination, ctx.io.env).check();
+    const health = trackerFor(config, config.destination, ctx.io.env).check();
     let links: Record<string, number[]> | undefined;
     let linksError: string | undefined;
     let sync: ReturnType<typeof summarizeLinks> | undefined;
@@ -1101,18 +1103,18 @@ function trackerCommand(args: string[], ctx: TrackerCommandContext): number {
       links = store.call("countLinks", ctx.project.key);
       sync = summarizeLinks(store.call("listLinkedItems", ctx.project.key), config);
     } catch (error) { linksError = (error as Error).message; } finally { store.close(); }
-    ctx.emit({ project: ctx.project.key, tracker: { ...config }, gh: health.ok ? "ok" : health.message, links: links ?? null, sync: sync ?? null, ...(linksError ? { linksError } : {}) }, [
+    ctx.emit({ project: ctx.project.key, tracker: { ...config }, [config.command ? "health" : "gh"]: health.ok ? "ok" : health.message, links: links ?? null, sync: sync ?? null, ...(linksError ? { linksError } : {}) }, [
       `${ctx.project.key}: ${config.provider} issues in ${config.destination}`,
       ...describeTracker(config).map((line) => `  ${line}`),
       `approval:    ${APPROVAL_TEXT[config.approval]}`,
-      `gh:          ${health.ok ? "ok" : health.message}`,
+      `${(config.command ? "health:" : "gh:").padEnd(13)}${health.ok ? "ok" : health.message}`,
       ...(sync ? formatSyncSummary(sync) : []),
       ...(links ? Object.entries(links).map(([state, ids]) => `${`${state}:`.padEnd(13)}${ids.map((id) => `#${id}`).join(" ")}`) : [`links:       unavailable (${linksError})`]),
     ].join("\n"));
     return 0;
   }
   if (tracker.kind === "invalid") throw new Error(`invalid tracker config: ${tracker.error}`);
-  if (tracker.kind !== "ok") throw new Error(`${ctx.project.key}: no tracker configured.`);
+  if (tracker.kind !== "ok") throw new Error(`${ctx.project.key}: ${(tracker.kind === "none" && tracker.reason) || "no tracker configured"}.`);
   const config = tracker.tracker;
   if (sub === "approve") {
     if (config.approval === "user-only") throw new Error("this tracker is defined in your own config; there's nothing to approve.");
@@ -1156,7 +1158,7 @@ function pushCommand(db: Store, ctx: PushContext): number {
     return 0;
   }
   if (ctx.tracker.kind === "invalid") throw new Error(`invalid tracker config: ${ctx.tracker.error}`);
-  if (ctx.tracker.kind !== "ok") throw new Error(`${ctx.projectKey}: no tracker configured; add a "tracker" block to .tdo/config.json.`);
+  if (ctx.tracker.kind !== "ok") throw new Error(`${ctx.projectKey}: ${(ctx.tracker.kind === "none" && ctx.tracker.reason) || 'no tracker configured; add a "tracker" block to .tdo/config.json or your config'}.`);
   const config = ctx.tracker.tracker;
   if (!isApproved(config)) {
     if (config.approval === "changed") ctx.warn("tdo: tracker config changed since you approved it.");
@@ -1167,7 +1169,7 @@ function pushCommand(db: Store, ctx: PushContext): number {
     if (ctx.args.length !== 1) throw new UsageError("--attach takes exactly one item id.");
     const item = ctx.find(ctx.args[0]!);
     if (item.project !== ctx.projectKey) throw new Error(`#${item.id} belongs to ${item.project}; run tdo push from that project.`);
-    const parsed = trackerFor(config.destination, ctx.io.env).parseIssueUrl(values.attach);
+    const parsed = trackerFor(config, config.destination, ctx.io.env).parseIssueUrl(values.attach);
     if (!parsed) throw new UsageError(`not an issue URL: ${values.attach}`);
     const destination = item.links.find((link) => link.provider === provider)?.destination ?? config.destination;
     if (parsed.destination !== destination) throw new Error(`#${item.id} files to ${destination}; ${values.attach} is in ${parsed.destination}.`);
