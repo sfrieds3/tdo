@@ -62,6 +62,8 @@ options:
   -h, --help         show help
   -v, --version      show the version
 
+A flag the command doesn't use is an error (exit 2), not ignored.
+
 Run tdo help <command> for details, or tdo help all for everything.`;
 
 /** Commands documented together share one entry. */

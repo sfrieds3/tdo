@@ -117,6 +117,73 @@ const OPTIONS = {
   version: { type: "boolean", short: "v" },
 } as const;
 
+type Flag = keyof typeof OPTIONS;
+
+/** Accepted everywhere. The `--no-*` pair only forbids something, so it holds even where there was nothing to forbid. */
+const GLOBAL_FLAGS: readonly Flag[] = ["db", "project", "C", "json", "help", "no-sync", "no-float"];
+/** Filters for the fzf picker that opens when an item command gets no id. */
+const PICKER_FLAGS: readonly Flag[] = ["all", "status"];
+const LIST_FLAGS: readonly Flag[] = ["all", "status", "tags", "priority", "query", "limit", "linked", "awaiting", "overdue", "sort", "reverse"];
+const STATUS_FLAGS: readonly Flag[] = [...PICKER_FLAGS, "message"];
+
+/** The other flags each command reads; anything else is a usage error rather than silently ignored. */
+const COMMAND_FLAGS: Record<string, readonly Flag[]> = {
+  add: ["priority", "tags", "body", "file", "due", "source"],
+  ls: LIST_FLAGS,
+  list: LIST_FLAGS,
+  browse: ["all", "status"],
+  show: PICKER_FLAGS,
+  log: PICKER_FLAGS,
+  edit: [...PICKER_FLAGS, "title", "priority", "tags", "body", "file", "due", "source"],
+  start: STATUS_FLAGS,
+  done: STATUS_FLAGS,
+  drop: STATUS_FLAGS,
+  reopen: STATUS_FLAGS,
+  note: STATUS_FLAGS,
+  merge: [],
+  rm: [...PICKER_FLAGS, "purge"],
+  trash: ["all"],
+  restore: ["all"],
+  mv: ["detach"],
+  prune: ["all", "before", "dry-run", "purge", "backup"],
+  push: [...PICKER_FLAGS, "attach", "force", "detach"],
+  // `all` here, and on work and import, reaches the command's own more specific error.
+  sync: ["all", "retry", "pull", "limit", "no-labels", "dry-run"],
+  tracker: ["yes"],
+  pick: PICKER_FLAGS,
+  work: ["all", "status"],
+  count: [],
+  tags: ["all", "rename"],
+  projects: [],
+  project: [],
+  paths: [],
+  completion: [],
+  skill: ["all", "claude", "pi", "agents", "local", "global", "overwrite"],
+  db: [],
+  migrate: ["dry-run"],
+  export: ["all", "status", "md"],
+  import: ["all", "update", "dry-run", "merge"],
+  _fzf: [],
+};
+
+function flagName(flag: Flag): string {
+  const option = OPTIONS[flag];
+  if (flag === "C") return "-C";
+  return "short" in option ? `-${option.short}/--${flag}` : `--${flag}`;
+}
+
+/** Runs before any command does its work; unknown commands are left for the dispatcher to report. */
+function checkFlags(command: string, args: string[], values: Partial<Record<Flag, unknown>>): void {
+  if (!Object.hasOwn(COMMAND_FLAGS, command)) return;
+  const given = Object.keys(values) as Flag[];
+  const reject = (flags: Flag[], context: string) => {
+    if (flags.length) throw new UsageError(`${context} does not accept ${flags.map(flagName).join(", ")}.`);
+  };
+  reject(given.filter((flag) => !GLOBAL_FLAGS.includes(flag) && !COMMAND_FLAGS[command]!.includes(flag)), `tdo ${command}`);
+  if (command === "sync" && !values.pull) reject(given.filter((flag) => flag === "limit" || flag === "no-labels" || flag === "dry-run"), "tdo sync without --pull");
+  if (command === "tracker" && args[0] !== "approve") reject(given.filter((flag) => flag === "yes"), `tdo tracker ${args[0] ?? "status"}`);
+}
+
 const STATUS_COMMANDS: Record<string, Status> = { start: "doing", done: "done", drop: "dropped", reopen: "open" };
 
 class UsageError extends Error {}
@@ -386,6 +453,7 @@ export function run(argv: string[], io: Io): number {
     io.out(text);
     return 0;
   }
+  checkFlags(command, args, values);
   if (command === "completion") {
     if (args.length !== 1) throw new UsageError(`usage: tdo completion ${COMPLETION_SHELLS.join("|")}`);
     const shell = args[0]!;
@@ -1241,8 +1309,9 @@ export async function main(): Promise<void> {
     }
     const message = error instanceof Error ? error.message : String(error);
     console.error(`tdo: ${message}`);
-    if (error instanceof UsageError || (error as { code?: string }).code?.startsWith("ERR_PARSE_ARGS")) console.error("run `tdo help` for usage.");
-    process.exitCode = error instanceof UsageError ? 2 : 1;
+    const usage = error instanceof UsageError || !!(error as { code?: string }).code?.startsWith("ERR_PARSE_ARGS");
+    if (usage) console.error("run `tdo help` for usage.");
+    process.exitCode = usage ? 2 : 1;
   }
 }
 
