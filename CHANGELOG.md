@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.19.0](https://github.com/sfrieds3/tdo/compare/v0.18.0...v0.19.0) (2026-12-28)
+
+
+### Features
+
+* shorten help output and add --version ([#119](https://github.com/sfrieds3/tdo/issues/119)) ([9f06e2a](https://github.com/sfrieds3/tdo/commit/9f06e2a4966b9b6e5ff17eee711a824143a1b39e))
+
+
+### Bug Fixes
+
+* **cli:** reject flags a command does not use ([#121](https://github.com/sfrieds3/tdo/issues/121)) ([53cfba2](https://github.com/sfrieds3/tdo/commit/53cfba2cc1652f01a91445b100b9e53b3b45c0b5))
+
 ## [0.18.0](https://github.com/sfrieds3/tdo/compare/v0.17.0...v0.18.0) (2026-12-28)
 
 
