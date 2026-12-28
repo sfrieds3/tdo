@@ -31,7 +31,7 @@ cleanup:
   restore [id]       restore from the trash
   prune              archive old closed items
 
-GitHub:
+issue tracker:
   push [id...]       file items as issues
   sync               sync items with issues
   tracker            manage issue tracker approval
@@ -57,7 +57,7 @@ options:
   -C DIR             resolve the project from DIR
   -a, --all          across all projects
   --json             machine-readable output
-  --no-sync          don't contact GitHub
+  --no-sync          don't contact the tracker
   --no-float         keep the browser inline
   -h, --help         show help
   -v, --version      show the version
@@ -90,7 +90,7 @@ priorities: ${PRIORITIES.join(", ")} (prefixes and 0-3 accepted)`],
 
 statuses: ${STATUS_FILTERS.join(", ")} (default: active = open + doing)`],
   [["show"], `tdo show [id]             ids are per project: 3 or #3 here, NAME#3 or KEY#3 elsewhere;
-                          a filed item also answers to gh#45 or its issue URL`],
+                          a filed item also answers to gh#45 or its issue URL (PROVIDER:ID elsewhere)`],
   [["log"], `tdo log [id]              an item's history (status, priority and title changes), newest first`],
   [["edit"], `tdo edit [id] [--title T] [-p PRIO] [-t +tag,~tag] [-b BODY] [-f REF] [--due DATE]
                           ~tag removes a tag (quote a leading ~: -t '~tag')
@@ -156,7 +156,7 @@ tdo db check               check connection and schema`],
 const REFERENCE = `priorities: ${PRIORITIES.join(", ")} (prefixes and 0-3 accepted)
 statuses:   ${STATUS_FILTERS.join(", ")} (ls default: active = open + doing)
 files:      database $XDG_DATA_HOME/tdo/tdo.db (default ~/.local/share/tdo/tdo.db)
-            config   $XDG_CONFIG_HOME/tdo/config.json (optional; keys: db, aliases, perProject, floating, worktree, issueIds, projects)
+            config   $XDG_CONFIG_HOME/tdo/config.json (optional; keys: db, aliases, perProject, floating, worktree, issueIds, tracker, providers, projects)
             repo     .tdo/config.json at the repo root (optional; keys: project, tracker)
 env:        TDO_DB, TDO_CONFIG, TDO_PROJECT, TDO_SOURCE (who is adding: cli, claude, codex, ...),
             TDO_FZF_OPTS (extra fzf flags), NO_COLOR / FORCE_COLOR`;

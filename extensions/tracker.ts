@@ -48,7 +48,7 @@ export function createTrackerUi(active: () => boolean, epoch: () => number) {
       const config = state.resolution.tracker;
       const fingerprint = canonicalJson(state);
       if (!isApproved(config)) {
-        const details = `${state.project.key}\nprovider: ${config.provider}\ndestination: ${config.destination}\nmode: ${config.mode}\ntag: #${config.tag}\nlabels: ${config.labels.join(", ") || "none"}\ncloseOnDone: ${config.closeOnDone}\nThis approves the project config, not this item.`;
+        const details = `${state.project.key}\nprovider: ${config.provider}\ndestination: ${config.destination}\nmode: ${config.mode}\ntag: #${config.tag}\nlabels: ${config.labels.join(", ") || "none"}${config.options ? `\noptions: ${JSON.stringify(config.options)}` : ""}\ncloseOnDone: ${config.closeOnDone}\nThis approves the project config, not this item.`;
         if (!await ctx.ui.confirm("Approve project tracker configuration?", details)) return;
         const fresh = await current(ctx, item);
         if (!valid() || canonicalJson(fresh) !== fingerprint || !config.hash) return;
@@ -57,8 +57,8 @@ export function createTrackerUi(active: () => boolean, epoch: () => number) {
       }
       if (!valid() || !state?.item || state.resolution.kind !== "ok" || !isApproved(state.resolution.tracker)) return;
       const approved = canonicalJson(state);
-      const destination = state.item.links.find((link) => link.provider === "github")?.destination ?? state.resolution.tracker.destination;
-      if (!await ctx.ui.confirm(`File #${item.id} as a GitHub issue on ${destination}?`, item.title)) return;
+      const destination = state.item.links.find((link) => link.provider === config.provider)?.destination ?? state.resolution.tracker.destination;
+      if (!await ctx.ui.confirm(`File #${item.id} ${config.provider === "github" ? "as a GitHub issue on" : `with ${config.provider} to`} ${destination}?`, item.title)) return;
       const fresh = await current(ctx, item);
       if (!valid() || !fresh?.item || canonicalJson(fresh) !== approved || fresh.resolution.kind !== "ok") return;
       const result = await runTrackerWork({ action: "push", target: fresh.target, project: fresh.project.key, config: fresh.resolution.tracker, item: fresh.item }, ctx.cwd);
@@ -148,7 +148,7 @@ export function registerTrackerEvents(pi: ExtensionAPI, trackerUi: ReturnType<ty
     if (needsTrackerConsent(command)) {
       const stamp = epoch();
       try {
-        const ok = await trackerUi.serialize(async () => active() && stamp === epoch() && !ctx.signal?.aborted && ctx.hasUI && await ctx.ui.confirm("Allow GitHub tracker command?", command));
+        const ok = await trackerUi.serialize(async () => active() && stamp === epoch() && !ctx.signal?.aborted && ctx.hasUI && await ctx.ui.confirm("Allow tracker command?", command));
         if (!ok || !active() || stamp !== epoch() || ctx.signal?.aborted) return { block: true, reason: "tdo: tracker command not confirmed" };
       } catch { return { block: true, reason: "tdo: tracker confirmation unavailable" }; }
     }

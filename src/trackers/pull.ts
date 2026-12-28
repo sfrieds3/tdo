@@ -6,8 +6,8 @@
 import type { Store } from "../store.ts";
 import { isApproved, type EffectiveTracker } from "./config.ts";
 import { renderIssue } from "./content.ts";
-import { githubTracker } from "./github.ts";
-import type { InboundPatch } from "../core.ts";
+import { providerLabel, trackerFor } from "./factory.ts";
+import { refFor, type InboundPatch } from "../core.ts";
 import type { Tracker } from "./types.ts";
 
 export type PullAction =
@@ -65,7 +65,7 @@ export function pullProject(store: Store, projectKey: string, config: EffectiveT
   if (!isApproved(config)) throw new Error("tracker is not approved; run tdo tracker approve");
   const dryRun = !!options.dryRun;
   const actions: PullAction[] = [];
-  const trackerOf = options.tracker ?? ((destination: string) => githubTracker({ destination, env: options.env }));
+  const trackerOf = options.tracker ?? ((destination: string) => trackerFor(config, destination, options.env));
   const cache = new Map<string, Tracker>();
   const tracker = (destination: string): Tracker => {
     const cached = cache.get(destination.toLowerCase());
@@ -78,8 +78,10 @@ export function pullProject(store: Store, projectKey: string, config: EffectiveT
   store.call("expireStaleClaims", projectKey);
   for (const item of store.call("listLinkedItems", projectKey)) {
     for (const link of item.links) {
+      // Another provider's links aren't ours to read.
+      if (link.provider !== config.provider) continue;
       if (!link.externalId || (link.state !== "open" && link.state !== "closed")) continue;
-      const ref = `gh#${link.externalId}`;
+      const ref = refFor(link.provider, link.externalId);
       const pending = link.queued + link.attention;
       if (pending) {
         actions.push({ kind: "skipped", id: item.id, issue: ref, reason: `${pending} local operation${pending === 1 ? "" : "s"} queued; run tdo sync first` });
@@ -95,9 +97,9 @@ export function pullProject(store: Store, projectKey: string, config: EffectiveT
       const fields: string[] = [];
       if (issue.state === "closed") {
         if (link.state !== "closed") patch.state = "closed";
-        if (item.status === "open" || item.status === "doing") patch.done = `closed on GitHub: ${issue.url}`;
+        if (item.status === "open" || item.status === "doing") patch.done = `closed on ${providerLabel(config.provider)}: ${issue.url}`;
       } else if (link.state === "closed") {
-        // Reopened on GitHub: reflect it on the link, but never reopen the local item behind its back.
+        // Reopened on the tracker: reflect it on the link, but never reopen the local item behind its back.
         patch.state = "open";
       }
       const unchanged = !link.syncedAt || item.updatedAt <= link.syncedAt;
@@ -133,14 +135,14 @@ export function pullProject(store: Store, projectKey: string, config: EffectiveT
       if (linked.has(issue.id)) continue;
       const tags = options.labels === false ? [] : importTags(issue.labels, config);
       if (dryRun) {
-        actions.push({ kind: "imported", issue: `gh#${issue.id}`, title: issue.title });
+        actions.push({ kind: "imported", issue: refFor(config.provider, issue.id), title: issue.title });
         continue;
       }
       try {
         const item = store.call("importIssue", { project: projectKey, provider: config.provider, destination, externalId: issue.id, url: issue.url, title: issue.title, body: issue.body, tags, labels: tags });
-        actions.push({ kind: "imported", id: item.id, issue: `gh#${issue.id}`, title: item.title });
+        actions.push({ kind: "imported", id: item.id, issue: refFor(config.provider, issue.id), title: item.title });
       } catch (error) {
-        actions.push({ kind: "error", issue: `gh#${issue.id}`, message: (error as Error).message });
+        actions.push({ kind: "error", issue: refFor(config.provider, issue.id), message: (error as Error).message });
       }
     }
   }
@@ -149,13 +151,13 @@ export function pullProject(store: Store, projectKey: string, config: EffectiveT
   return { dryRun, actions, imported: count("imported"), closed: count("closed"), updated: count("updated"), skipped: count("skipped"), errors: count("error") };
 }
 
-export function formatPull(result: PullResult): string {
+export function formatPull(result: PullResult, provider = "github"): string {
   const would = result.dryRun ? "would " : "";
   const lines = result.actions.map((action) => {
     const target = action.id !== undefined ? `#${action.id} ` : "";
     switch (action.kind) {
       case "imported": return `${would}import ${action.issue}${action.id !== undefined ? ` as #${action.id}` : ""}: ${action.title}`;
-      case "closed": return `${would}close #${action.id} (${action.issue} is closed on GitHub)`;
+      case "closed": return `${would}close #${action.id} (${action.issue} is closed on ${providerLabel(provider)})`;
       case "updated": return `${would}update #${action.id} (${action.issue}): ${action.fields.join(", ")}`;
       case "skipped": return `skip ${target}${action.issue}: ${action.reason}`;
       case "error": return `error ${target}${action.issue}: ${action.message}`;

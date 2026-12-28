@@ -1,5 +1,7 @@
 /** Provider seam for explicit creation and one-way lifecycle delivery. */
 
+import type { Item, ItemEvent } from "../core.ts";
+
 /**
  * `attention`: the user must fix something (install/auth/permission), then explicitly retry.
  * `retryable`: an idempotent lifecycle operation (or authorized preflight) may be retried.
@@ -9,9 +11,12 @@
 export type FailureKind = "attention" | "retryable" | "uncertain";
 export type TrackerResult<T> = { ok: true; value: T } | { ok: false; kind: FailureKind; message: string };
 
-export type NewIssue = { title: string; body: string; labels: string[] };
+/** The whole item, sent to external providers so nothing is lost in translation to an issue. */
+export type ItemPayload = Omit<Item, "links" | "projectId"> & { history: ItemEvent[] };
+
+export type NewIssue = { title: string; body: string; labels: string[]; item?: ItemPayload };
 /** Label changes ride along with an update; missing labels are created first. */
-export type IssueUpdate = { title: string; body: string; addLabels?: string[]; removeLabels?: string[] };
+export type IssueUpdate = { title: string; body: string; addLabels?: string[]; removeLabels?: string[]; item?: ItemPayload };
 
 /** An issue read back from the tracker. `state` is the issue's own, not the local link's. */
 export type RemoteIssue = {
@@ -32,9 +37,9 @@ export interface Tracker {
   check(): TrackerResult<void>;
   create(issue: NewIssue): TrackerResult<{ id: string; url: string }>;
   update(id: string, issue: IssueUpdate): TrackerResult<void>;
-  close(id: string, reason: "completed" | "not planned"): TrackerResult<void>;
-  reopen(id: string): TrackerResult<void>;
-  comment(id: string, body: string): TrackerResult<void>;
+  close(id: string, reason: "completed" | "not planned", item?: ItemPayload): TrackerResult<void>;
+  reopen(id: string, item?: ItemPayload): TrackerResult<void>;
+  comment(id: string, body: string, item?: ItemPayload): TrackerResult<void>;
   /** Lists issues in the destination, newest activity first. Open issues unless `state` says otherwise. */
   list(query?: IssueQuery): TrackerResult<RemoteIssue[]>;
   /** Reads one issue by number. */

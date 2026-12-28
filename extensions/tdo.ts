@@ -7,6 +7,7 @@
  */
 import { isApproved, normalizeDestination, statusPolicy } from "../src/trackers/config.ts";
 import { parseGithubIssueUrl } from "../src/trackers/github.ts";
+import { providerLabel } from "../src/trackers/factory.ts";
 import { autoIntent, isHumanCommand } from "../src/trackers/auto.ts";
 import { createTrackerUi, registerTrackerEvents, trackerForItem, trackerContext } from "./tracker.ts";
 import * as os from "node:os";
@@ -86,7 +87,7 @@ export function statusParts(status: Pick<TdoStatusEvent, "counts" | "focus">): [
 const ALL_ARGS = new Set(["all", "--all", "-a"]);
 const HELP = [
   "/tdo — pick an item in this project (--all or all: every project)",
-  "  type to filter · enter work on it · e edit · p priority · x done · d delete · g Push to GitHub (current project tracker) · esc clear/close",
+  "  type to filter · enter work on it · e edit · p priority · x done · d delete · g push to the current project tracker · esc clear/close",
   "  (single-key actions apply while the filter is empty; with text typed they filter instead)",
   "/tdo <title> [!urgent|!high|!low] [#tag] — add",
 ].join("\n");
@@ -329,7 +330,7 @@ export default function tdoExtension(pi: ExtensionAPI) {
         else if (!query && start > 0) list.setSelectedIndex(start);
       };
       applyFilter("");
-      container.addChild(new Text(theme.fg("dim", `↑↓ move · enter work on it · e edit · p priority · x done · d delete${items.some((item) => canPush(ctx, item)) ? " · g Push to GitHub" : ""} · type to filter · esc clear/close`)));
+      container.addChild(new Text(theme.fg("dim", `↑↓ move · enter work on it · e edit · p priority · x done · d delete${pushHint(ctx, items)} · type to filter · esc clear/close`)));
       container.addChild(new DynamicBorder((text: string) => theme.fg("accent", text)));
       return {
         get capturesViewportInput() { return list.capturesViewportInput; },
@@ -361,6 +362,11 @@ export default function tdoExtension(pi: ExtensionAPI) {
         },
       };
     }, { blocked: { kind: "question", message: title } });
+  }
+
+  function pushHint(ctx: ExtensionContext, items: Item[]): string {
+    const tracker = items.map((item) => trackerForItem(ctx, item)).find(Boolean);
+    return tracker ? ` · g Push to ${providerLabel(tracker.provider)}` : "";
   }
 
   function canPush(ctx: ExtensionContext, item: Item): boolean {

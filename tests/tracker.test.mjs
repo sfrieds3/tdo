@@ -991,3 +991,24 @@ test("issueIds config leads filed rows with the issue ref and keeps the tdo id v
   fs.writeFileSync(path.join(h.dir, "config", "tdo", "config.json"), JSON.stringify({ issueIds: "yes" }));
   assert.match(h.cli("ls").error.message, /"issueIds" must be a boolean/);
 });
+
+test("global tracker default applies only without a repo block and never files by itself", (t) => {
+  const h = harness(t);
+  fs.rmSync(path.join(h.repo, ".tdo", "config.json"));
+  const global = { provider: "github", labels: ["global"], closeOnDone: false };
+  const resolve = (config, key = KEY) => resolveTracker({ key, name: "widgets", root: h.repo }, { aliases: {}, ...config });
+
+  const fallback = resolve({ tracker: global }).tracker;
+  assert.deepEqual([fallback.origin, fallback.approval, fallback.mode, fallback.labels], ["global", "user-only", "manual", ["global"]]);
+  assert.equal(resolve({ tracker: global, projects: { [KEY]: { tracker: false } } }).kind, "disabled");
+  assert.deepEqual(resolve({ tracker: global, projects: { [KEY]: { tracker: { labels: ["mine"] } } } }).tracker.labels, ["mine"]);
+  assert.equal(resolve({ tracker: false }).kind, "none");
+  assert.equal(resolve({ tracker: global }, "gitlab.com/a/b").kind, "none", "no destination to derive");
+  assert.equal(resolve({ tracker: { ...global, repo: "example/inbox" } }, "gitlab.com/a/b").tracker.destination, "github.com/example/inbox");
+  assert.match(resolve({ tracker: { ...global, mode: "auto-on-tag" } }).error, /auto-on-tag/);
+  assert.match(resolve({ tracker: {} }).error, /provider is required/);
+
+  fs.writeFileSync(path.join(h.repo, ".tdo", "config.json"), JSON.stringify({ tracker: { provider: "github" } }));
+  const repo = resolve({ tracker: global }).tracker;
+  assert.deepEqual([repo.origin, repo.approval, repo.labels, repo.closeOnDone], ["repo", "unapproved", [], true]);
+});
