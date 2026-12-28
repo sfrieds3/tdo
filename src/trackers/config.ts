@@ -1,6 +1,7 @@
 /**
- * Tracker configuration: the repo's committed `.tdo/config.json` `tracker` block, merged with the
- * user's `projects.<key>.tracker` overrides, normalized, and checked against the user's approval.
+ * Tracker configuration: the repo's committed `.tdo/config.json` `tracker` block, or the user's global
+ * `tracker` default when the repo has none, merged with the user's `projects.<key>.tracker` overrides,
+ * normalized, and checked against the user's approval.
  */
 import { canonicalJson, normalizeTag, projectFromKey, readConfigLayer, readRepoConfig, sha256, updateConfig, type Config, type Item, type Project, type Status } from "../core.ts";
 
@@ -22,16 +23,17 @@ export type EffectiveTracker = {
   tag: string;
   labels: string[];
   closeOnDone: boolean;
-  origin: "repo" | "user" | "both";
+  origin: "repo" | "user" | "both" | "global";
   approval: Approval;
   /** Hash of the repo block that `tdo tracker approve` records; undefined for user-only trackers. */
   hash?: string;
   /** Which source set each key, for `tracker status`. */
-  sources: Partial<Record<keyof TrackerOverride, "repo" | "user">>;
+  sources: Partial<Record<keyof TrackerOverride, "repo" | "user" | "global">>;
 };
 
 export type TrackerResolution =
-  | { kind: "none" }
+  /** `reason` explains why a global default does not apply to this project. */
+  | { kind: "none"; reason?: string }
   | { kind: "disabled" }
   | { kind: "invalid"; error: string }
   | { kind: "ok"; tracker: EffectiveTracker };
@@ -118,18 +120,28 @@ function userEntry(config: Config, project: Project, where: string): UserEntry {
   return { override: Object.keys(override).length ? override : undefined, approved: approved as string | undefined, disabled: false };
 }
 
-/** Merges repo and user tracker config for a project. Never throws; problems come back as `invalid`. */
+/**
+ * Merges tracker config for a project. A repo block replaces the global default entirely (no keys
+ * carry over), and per-project user settings override either. Never throws; problems come back as `invalid`.
+ */
 export function resolveTracker(project: Project, config: Config, options: { configPath?: string } = {}): TrackerResolution {
   try {
     const repoConfig = project.root ? readRepoConfig(project.root) : undefined;
     const user = userEntry(config, project, options.configPath ?? "config");
     if (user.disabled) return { kind: "disabled" };
     const repo = repoConfig?.tracker !== undefined ? parseOverride(repoConfig.tracker, repoConfig.file) : undefined;
-    if (!repo && !user.override) return { kind: "none" };
-    const merged: TrackerOverride = { ...repo, ...user.override };
+    const global = !repo && config.tracker !== undefined && config.tracker !== false ? parseOverride(config.tracker, options.configPath ?? "config") : undefined;
+    // The default only names a destination: filing stays an explicit `tdo push`.
+    if (global?.mode === "auto-on-tag") throw new Error(`${options.configPath ?? "config"}: the global tracker default can't set mode "auto-on-tag"; set it per project.`);
+    if (!repo && !global && !user.override) return { kind: "none" };
+    const merged: TrackerOverride = { ...global, ...repo, ...user.override };
     if (!merged.provider) throw new Error("tracker.provider is required.");
     const sources: EffectiveTracker["sources"] = {};
-    for (const key of Object.keys(merged) as (keyof TrackerOverride)[]) sources[key] = user.override && key in user.override ? "user" : "repo";
+    for (const key of Object.keys(merged) as (keyof TrackerOverride)[]) sources[key] = user.override && key in user.override ? "user" : repo ? "repo" : "global";
+    // A default that can't derive a destination here (a plain directory, say) just doesn't apply.
+    if (global && !user.override && !merged.repo && !defaultDestination(project)) {
+      return { kind: "none", reason: `the global tracker default needs tracker.repo for project ${project.key}` };
+    }
     const hash = repo ? approvalHash(repo, project) : undefined;
     const approval: Approval = !repo ? "user-only" : user.approved === hash ? "approved" : user.approved ? "changed" : "unapproved";
     return {
@@ -141,7 +153,7 @@ export function resolveTracker(project: Project, config: Config, options: { conf
         tag: merged.tag ?? DEFAULTS.tag,
         labels: merged.labels ?? DEFAULTS.labels,
         closeOnDone: merged.closeOnDone ?? DEFAULTS.closeOnDone,
-        origin: repo && user.override ? "both" : repo ? "repo" : "user",
+        origin: repo && user.override ? "both" : repo ? "repo" : global && !user.override ? "global" : "user",
         approval,
         hash,
         sources,
@@ -189,7 +201,8 @@ export function statusPolicy(item: Item, current: string, status: Status, resolu
   if (item.project === current) return resolution.kind === "ok" ? resolution.tracker.closeOnDone : true;
   if (status === "doing" || !item.links.some((link) => ["open", "closed"].includes(link.state))) return false;
   const raw = config.projects?.[item.project]?.tracker;
-  const foreign = resolveTracker(projectFromKey(item.project), config);
+  // Not the global default: a repo block we can't see from here would replace it.
+  const foreign = resolveTracker(projectFromKey(item.project), { ...config, tracker: undefined });
   if (raw && typeof raw === "object" && !("approved" in raw) && foreign.kind === "ok") return foreign.tracker.closeOnDone;
   throw new Error(`${item.project}#${item.id}: tracker lifecycle policy is unknown; run from its project checkout or configure project tracker in your user config.`);
 }

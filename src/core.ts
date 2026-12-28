@@ -542,6 +542,8 @@ export type Config = {
   statusline?: boolean;
   /** Lead list rows of filed items with their issue ref (`gh#45`); per-project `issueIds` overrides it. */
   issueIds?: boolean;
+  /** Default tracker for projects whose repo has no `tracker` block; validated by its consumers. */
+  tracker?: unknown;
   /** Per-project settings keyed by resolved project key; `tracker` is validated by its consumers. */
   projects?: Record<string, { tracker?: unknown; issueIds?: boolean }>;
 };
@@ -677,7 +679,7 @@ export async function loadConfigAsync(env: NodeJS.ProcessEnv = process.env, home
 }
 
 function parseConfig(parsed: Record<string, unknown>, file: string, home: string): Config {
-  const { db, aliases, perProject, floating, worktree, statusline, issueIds, projects } = parsed as { db?: unknown; aliases?: unknown; perProject?: unknown; floating?: unknown; worktree?: unknown; statusline?: unknown; issueIds?: unknown; projects?: unknown };
+  const { db, aliases, perProject, floating, worktree, statusline, issueIds, tracker, projects } = parsed as { db?: unknown; aliases?: unknown; perProject?: unknown; floating?: unknown; worktree?: unknown; statusline?: unknown; issueIds?: unknown; tracker?: unknown; projects?: unknown };
   const isObject = (value: unknown) => !!value && typeof value === "object" && !Array.isArray(value);
   if (projects !== undefined && (!isObject(projects) || !Object.values(projects as object).every(isObject))) throw new Error(`${file}: "projects" must map project keys to objects.`);
   if (floating !== undefined && typeof floating !== "boolean") throw new Error(`${file}: "floating" must be a boolean.`);
@@ -700,6 +702,7 @@ function parseConfig(parsed: Record<string, unknown>, file: string, home: string
     ...(worktree !== undefined ? { worktree: worktree as boolean } : {}),
     ...(statusline !== undefined ? { statusline: statusline as boolean } : {}),
     ...(issueIds !== undefined ? { issueIds: issueIds as boolean } : {}),
+    ...(tracker !== undefined ? { tracker } : {}),
     ...(projects !== undefined ? { projects: projects as Record<string, { tracker?: unknown; issueIds?: boolean }> } : {}),
   };
 }

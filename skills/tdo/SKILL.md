@@ -71,7 +71,7 @@ A future session — possibly another agent on another machine — must understa
 
 ## GitHub issues
 
-A project can file items as GitHub issues (`tdo push`) once the user has approved its tracker config. Filing creates a public, shared record under the user's GitHub identity, so:
+A project can file items as GitHub issues (`tdo push`) once the user has approved its tracker config (a `tracker` default in the user's own config counts as approved for repositories without a `tracker` block; that does not permit filing unasked). Filing creates a public, shared record under the user's GitHub identity, so:
 
 - **Never run `tdo push`, `tdo tracker approve`, or anything with `--yes` unless the user explicitly asks you to in this turn.** Offer instead: *"Want me to file #3 as a GitHub issue?"*
 - `tdo show <id> --json` lists an item's `links` (issue URL and state); `tdo ls --linked` shows filed items.

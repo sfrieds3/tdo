@@ -162,7 +162,7 @@ skill options:
 priorities: ${PRIORITIES.join(", ")} (prefixes and 0-3 accepted)
 statuses:   ${STATUS_FILTERS.join(", ")} (ls default: active = open + doing)
 files:      database $XDG_DATA_HOME/tdo/tdo.db (default ~/.local/share/tdo/tdo.db)
-            config   $XDG_CONFIG_HOME/tdo/config.json (optional; keys: db, aliases, perProject, floating, worktree, issueIds, projects)
+            config   $XDG_CONFIG_HOME/tdo/config.json (optional; keys: db, aliases, perProject, floating, worktree, issueIds, tracker, projects)
             repo     .tdo/config.json at the repo root (optional; keys: project, tracker)
 env:        TDO_DB, TDO_CONFIG, TDO_PROJECT, TDO_SOURCE (who is adding: cli, claude, codex, ...),
             TDO_FZF_OPTS (extra fzf flags), NO_COLOR / FORCE_COLOR`;
@@ -1046,7 +1046,7 @@ function ttyConfirm(question: string): boolean | undefined {
 }
 
 function describeTracker(tracker: EffectiveTracker): string[] {
-  const from = (key: keyof EffectiveTracker["sources"]) => (tracker.sources[key] === "user" ? "  (your config)" : "");
+  const from = (key: keyof EffectiveTracker["sources"]) => (tracker.sources[key] === "user" ? "  (your config)" : tracker.sources[key] === "global" ? "  (your global default)" : "");
   return [
     `provider:    ${tracker.provider}${from("provider")}`,
     `destination: ${tracker.destination}${from("repo")}`,
@@ -1087,7 +1087,7 @@ function trackerCommand(args: string[], ctx: TrackerCommandContext): number {
   const { tracker } = ctx;
   if (sub === "status") {
     if (tracker.kind !== "ok") {
-      const text = tracker.kind === "none" ? "no tracker configured (add a \"tracker\" block to .tdo/config.json)" : tracker.kind === "disabled" ? "tracker disabled in your config" : `invalid tracker config: ${tracker.error}`;
+      const text = tracker.kind === "none" ? tracker.reason ?? "no tracker configured (add a \"tracker\" block to .tdo/config.json or your config)" : tracker.kind === "disabled" ? "tracker disabled in your config" : `invalid tracker config: ${tracker.error}`;
       ctx.emit({ project: ctx.project.key, tracker: tracker.kind, ...(tracker.kind === "invalid" ? { error: tracker.error } : {}) }, `${ctx.project.key}: ${text}`);
       return tracker.kind === "invalid" ? 1 : 0;
     }
@@ -1112,7 +1112,7 @@ function trackerCommand(args: string[], ctx: TrackerCommandContext): number {
     return 0;
   }
   if (tracker.kind === "invalid") throw new Error(`invalid tracker config: ${tracker.error}`);
-  if (tracker.kind !== "ok") throw new Error(`${ctx.project.key}: no tracker configured.`);
+  if (tracker.kind !== "ok") throw new Error(`${ctx.project.key}: ${(tracker.kind === "none" && tracker.reason) || "no tracker configured"}.`);
   const config = tracker.tracker;
   if (sub === "approve") {
     if (config.approval === "user-only") throw new Error("this tracker is defined in your own config; there's nothing to approve.");
@@ -1156,7 +1156,7 @@ function pushCommand(db: Store, ctx: PushContext): number {
     return 0;
   }
   if (ctx.tracker.kind === "invalid") throw new Error(`invalid tracker config: ${ctx.tracker.error}`);
-  if (ctx.tracker.kind !== "ok") throw new Error(`${ctx.projectKey}: no tracker configured; add a "tracker" block to .tdo/config.json.`);
+  if (ctx.tracker.kind !== "ok") throw new Error(`${ctx.projectKey}: ${(ctx.tracker.kind === "none" && ctx.tracker.reason) || 'no tracker configured; add a "tracker" block to .tdo/config.json or your config'}.`);
   const config = ctx.tracker.tracker;
   if (!isApproved(config)) {
     if (config.approval === "changed") ctx.warn("tdo: tracker config changed since you approved it.");

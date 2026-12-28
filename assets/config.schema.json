@@ -41,6 +41,13 @@
       "type": "boolean",
       "description": "List rows of filed items lead with their issue ref (gh#45) instead of the tdo id (default false). Override per project with projects.KEY.issueIds."
     },
+    "tracker": {
+      "description": "Default tracker for projects whose repository has no tracker block; false turns it off. It only sets where `tdo push` files, so mode can't be auto-on-tag here.",
+      "oneOf": [
+        { "const": false },
+        { "$ref": "#/$defs/tracker", "required": ["provider"], "properties": { "mode": { "const": "manual" } } }
+      ]
+    },
     "projects": {
       "type": "object",
       "description": "Per-project settings, keyed by the resolved project key.",
