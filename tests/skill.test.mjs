@@ -49,7 +49,7 @@ test("skill checks for semantically similar active items before adding", () => {
 
 test("every tdo command the skill documents parses", () => {
   const usage = [];
-  run(["help"], { out: (text) => usage.push(text), cwd: process.cwd(), env: {} });
+  run(["help", "all"], { out: (text) => usage.push(text), cwd: process.cwd(), env: {} });
   const commands = new Set([...SKILL.matchAll(/^tdo ([a-z]+)/gm)].map((match) => match[1]));
   assert.ok(commands.size >= 6);
   for (const command of commands) assert.match(usage.join("\n"), new RegExp(`tdo ${command}\\b|${command}\\|`), `usage documents ${command}`);

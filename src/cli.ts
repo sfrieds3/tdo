@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { COMPLETION_SHELLS, completionHint, completionScript, isCompletionShell } from "./completion.ts";
 import { floatingBackend, launchFloatingBrowser } from "./floating.ts";
 import { launchRexWork, pickRexWork, rexWorkSetup } from "./rex-work.ts";
+import { helpText } from "./help.ts";
 import { createStore, parseTarget, saveDbTarget, serveRpc, type Store } from "./store.ts";
 import { isApproved, resolveTracker, saveApproval, statusPolicy, type EffectiveTracker, type TrackerResolution } from "./trackers/config.ts";
 import { autoIntent, isHumanCommand } from "./trackers/auto.ts";
@@ -20,8 +21,6 @@ import { drainItems } from "./trackers/drain.ts";
 import { pushItem, syncProject, formatSync, trackerFor, type PushResult } from "./trackers/sync.ts";
 import { formatPull, pullProject } from "./trackers/pull.ts";
 import {
-  PRIORITIES,
-  STATUS_FILTERS,
   formatCounts,
   formatEventLog,
   formatItemDetail,
@@ -39,6 +38,7 @@ import {
   parseImport,
   DEFAULT_PER_PROJECT,
   DEFAULT_LIST_LIMIT,
+  PRIORITIES,
   LIST_TRUNCATED,
   editorText,
   parseEditorText,
@@ -66,106 +66,6 @@ import {
   type StatusFilter,
   type TrashedItem,
 } from "./core.ts";
-
-const USAGE = `tdo — per-project backlog for things to fix later
-
-usage:
-  tdo                       in a terminal with fzf: browse and act on items (see keys below);
-                            otherwise the same as tdo ls
-  tdo add <title...> [-p PRIO] [-t TAGS] [-b BODY] [-f PATH[:LINE]] [--due DATE] [--source NAME]
-                            (inline !high and #tag work too; -b - reads the body from stdin)
-  tdo ls [-a] [-s STATUS] [-t TAGS] [-p PRIO] [-q TEXT] [-n N] [--linked] [--awaiting]
-                            [--sort KEY] [--reverse] [--overdue]
-                            N items (default ${DEFAULT_LIST_LIMIT}; 0 = all, no row cap)
-                            --sort: priority, created, updated, status, id
-                            --reverse inverts --sort, or the default listing order without it
-                            -a groups by project, N items each (default ${DEFAULT_PER_PROJECT}; 0 = all)
-                            ↗gh#42 filed as an issue, ↗… in progress, ↗! needs attention
-                            --overdue: active items due before today
-                            truncated results show a notice (stderr with --json)
-  tdo show [id]             ids are per project: 3 or #3 here, NAME#3 or KEY#3 elsewhere;
-                            a filed item also answers to gh#45 or its issue URL
-  tdo log [id]              an item's history (status, priority and title changes), newest first
-  tdo edit [id] [--title T] [-p PRIO] [-t +tag,~tag] [-b BODY] [-f REF] [--due DATE]
-                            ~tag removes a tag (quote a leading ~: -t '~tag')
-                            --due takes YYYY-MM-DD or none to clear it
-                            no flags: edit title and body in $EDITOR; -b - reads stdin
-  tdo start|done|drop|reopen [id...] [-m NOTE]
-  tdo note [id] <text...>   add a note without changing status
-  tdo merge <keeper> <dup...>
-                            fold duplicates into the keeper: move their notes, tags, and
-                            GitHub link (only when the keeper has none), then delete them
-  tdo rm [id] [--purge]     move an item to the trash (recover it with tdo restore);
-                            --purge permanently deletes it, or with no id empties
-                            this project's trash (-a: every project)
-  tdo trash [-a]            list trashed items
-  tdo restore [id]          put a trashed item back
-  tdo mv <id> --project KEY [--detach]
-                            move an item to another project; --detach drops its issue link
-  tdo prune [--before DATE] [--project KEY] [--dry-run] [--purge] [--backup FILE]
-                            archive done/dropped items closed before DATE
-                            (default: 90 days ago; DATE is YYYY-MM-DD or e.g. 30d);
-                            prints a JSON backup, then moves them to the trash
-                            (--purge: delete permanently). Never touches open items.
-  tdo push [id...] [--attach URL | --force | --detach]
-                            file items as GitHub issues (see tdo tracker)
-  tdo sync [--retry]        drain saved tracker operations for this project
-  tdo sync --pull [-n N] [--no-labels] [--dry-run]
-                            import open issues and pull closed/title/body changes
-                            from GitHub into this project (see tdo tracker)
-  tdo tracker [status|approve|revoke] [--yes]
-                            issue tracker config from .tdo/config.json and your approval
-  tdo pick [-a] [-s STATUS] print the refs of items picked with fzf
-                            (any command above picks with fzf when the id is left out)
-  tdo work                  pick active work in Rex and open it in a new worktree tab
-  tdo work setup            print the line to add to Rex's init.lua, then run rex config reload
-  tdo count                 open-item summary for the current project
-  tdo tags [-a]             tag counts for active items
-  tdo tags --rename OLD NEW [-a]
-                            rename a tag on every item that carries it
-  tdo projects              all projects with active counts
-  tdo project               show the resolved project key
-  tdo paths                 show the database and config file locations
-  tdo completion <shell>    print a completion script for zsh, bash, or fish
-  tdo skill [--all | --claude | --pi | --agents] [--local | --global] [--overwrite]
-                            install the agent skill (default: --agents --global)
-  tdo db use <target>        validate and save a local path or ssh:// URI
-  tdo db check               check connection and schema
-  tdo migrate [--dry-run]   upgrade an older database (backs it up first) and print id changes
-  tdo export [-a] [--md]    dump all matching items as JSON (default) or Markdown; no row cap
-  tdo import [FILE] [--update] [--dry-run] [--merge]
-                            load tdo export JSON or a Markdown checklist (stdin with -)
-                            into this project; existing titles are skipped unless --update
-
-browser keys (plain tdo, or tdo browse [-a] [-s all]):
-  enter view · ctrl-e edit · ctrl-s start · ctrl-d done · ctrl-x drop · ctrl-r reopen
-  alt-up/alt-down priority · alt-d delete · alt-n add the query as an item
-  ctrl-a all projects · ctrl-t include closed · tab marks several · esc quit
-
-options:
-  --db TARGET     one-off database override (then TDO_DB, config db, default)
-  --project KEY   use this project instead of resolving from the cwd
-  -C DIR          resolve the project from DIR
-  --json          machine-readable output (all commands)
-  --no-sync       save lifecycle intent without contacting GitHub
-  --no-float      keep the browser inline even with config floating: true
-  -a, --all       across all projects (skill: all installation targets)
-
-skill options:
-  --claude        Claude Code skills directory
-  --pi            Pi skills directory
-  --agents        shared Agent Skills directory (default)
-  --local         install at the Git repository root (honors -C DIR)
-  -g, --global    install user-wide (default); cannot combine with --local
-  --overwrite     replace existing skills at the selected destinations (including directory contents)
-
-priorities: ${PRIORITIES.join(", ")} (prefixes and 0-3 accepted)
-statuses:   ${STATUS_FILTERS.join(", ")} (ls default: active = open + doing)
-files:      database $XDG_DATA_HOME/tdo/tdo.db (default ~/.local/share/tdo/tdo.db)
-            config   $XDG_CONFIG_HOME/tdo/config.json (optional; keys: db, aliases, perProject, floating, worktree, issueIds, projects)
-            repo     .tdo/config.json at the repo root (optional; keys: project, tracker)
-env:        TDO_DB, TDO_CONFIG, TDO_PROJECT, TDO_SOURCE (who is adding: cli, claude, codex, ...),
-            TDO_FZF_OPTS (extra fzf flags), NO_COLOR / FORCE_COLOR`;
 
 const OPTIONS = {
   db: { type: "string" },
@@ -213,6 +113,7 @@ const OPTIONS = {
   backup: { type: "string" },
   yes: { type: "boolean", short: "y" },
   help: { type: "boolean", short: "h" },
+  version: { type: "boolean", short: "v" },
 } as const;
 
 const STATUS_COMMANDS: Record<string, Status> = { start: "doing", done: "done", drop: "dropped", reopen: "open" };
@@ -470,11 +371,20 @@ function pickerDefaultStatus(command: string, values: { attach?: string; detach?
 export function run(argv: string[], io: Io): number {
   const { values, positionals } = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true, strict: true });
   const [command = io.interactive && !values.json ? "browse" : "ls", ...args] = positionals;
-  if (values.help || command === "help") {
-    io.out(USAGE);
+  const json = !!values.json;
+  if (values.version) {
+    const { version } = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
+    io.out(json ? JSON.stringify({ version }, null, 2) : `tdo ${version}`);
     return 0;
   }
-  const json = !!values.json;
+  if (values.help || command === "help") {
+    // Read the raw positionals: `command` is defaulted when none was typed.
+    const topic = positionals[0] === "help" ? positionals[1] : positionals[0];
+    const text = helpText(topic);
+    if (!text) throw new UsageError(`unknown command: ${topic}`);
+    io.out(text);
+    return 0;
+  }
   if (command === "completion") {
     if (args.length !== 1) throw new UsageError(`usage: tdo completion ${COMPLETION_SHELLS.join("|")}`);
     const shell = args[0]!;

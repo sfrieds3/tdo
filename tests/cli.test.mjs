@@ -854,3 +854,27 @@ test("merge folds duplicates into the keeper and prints it", () => {
   tdo("add", "another duplicate");
   assert.match(tdo("merge", "1", "3").out, /^merged #3 into #1/);
 });
+
+test("help is an overview, with details per command, and --version reports the package version", () => {
+  const invoke = (...argv) => {
+    const out = [];
+    // No database or project: neither help nor the version may need one.
+    assert.equal(run(argv, { out: (text) => out.push(text), cwd: process.cwd(), env: {} }), 0);
+    return out.join("\n");
+  };
+  const overview = invoke("--help");
+  assert.equal(invoke("help"), overview);
+  assert.ok(overview.split("\n").every((line) => line.length <= 80));
+  assert.equal(invoke("help", "add"), invoke("add", "--help"));
+  assert.match(invoke("done", "-h"), /tdo start\|done\|drop\|reopen/);
+  // Every command listed in the overview has its own details.
+  for (const [, command] of overview.split("\noptions:")[0].matchAll(/^  ([a-z]+)/gm)) {
+    assert.match(invoke("help", command), new RegExp(`\\b${command}\\b`), command);
+  }
+  assert.throws(() => invoke("help", "nope"), /unknown command: nope/);
+
+  const { version } = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.equal(invoke("--version"), `tdo ${version}`);
+  assert.equal(invoke("-v"), `tdo ${version}`);
+  assert.deepEqual(JSON.parse(invoke("--version", "--json")), { version });
+});

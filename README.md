@@ -146,6 +146,7 @@ Use `@v0.2.3` to pin an exact release, or a local path (`"~/code/tdo"`) while ha
 | `tdo count` | One-line summary, e.g. `4 open (1 urgent, 1 high)`. |
 | `tdo tags [-a] [--rename OLD NEW]` · `tdo projects` · `tdo project` | Tag counts (or rename a tag across items), every project, the resolved project key. |
 | `tdo completion zsh\|bash\|fish` | Print a shell completion script. |
+| `tdo help [command\|all]` · `tdo --version` | An overview, one command's details (also `tdo <command> --help`), or everything; the installed version. |
 | `tdo export [-a] [--md]` | Dump everything as JSON, or as a Markdown checklist. |
 | `tdo import [FILE] [--update] [--dry-run] [--merge]` | Load items from `tdo export` JSON or a Markdown checklist (stdin with `-`); skips titles already in the project unless `--update`. |
 | `tdo migrate [--dry-run]` | Upgrade an older database: back it up, then print which ids changed. |

@@ -57,7 +57,7 @@ const ZSH = `#compdef tdo
 # Or save it on your fpath as _tdo (after compinit):
 #   tdo completion zsh > "\${fpath[1]}/_tdo"
 
-_tdo_flags=(--db --project -C --json --no-sync --no-float --all -a --help -h)
+_tdo_flags=(--db --project -C --json --no-sync --no-float --all -a --help -h --version -v)
 _tdo_item_commands=(${ITEM_COMMANDS.join(" ")})
 _tdo_tag_commands=(${TAG_COMMANDS.join(" ")})
 
@@ -123,7 +123,7 @@ const BASH = `# tdo shell completion for bash.
 #   tdo completion bash > ~/.local/share/bash-completion/completions/tdo
 
 _tdo_commands="${Object.keys(COMMANDS).join(" ")}"
-_tdo_flags="--db --project -C --json --no-sync --no-float --all -a --help -h"
+_tdo_flags="--db --project -C --json --no-sync --no-float --all -a --help -h --version -v"
 
 # Run tdo with a short timeout when one is available; print nothing on failure.
 _tdo_query() {
@@ -211,6 +211,7 @@ end
 complete -c tdo -f
 ${Object.entries(COMMANDS).map(([name, summary]) => `complete -c tdo -n '__fish_use_subcommand' -a '${name}' -d '${summary}'`).join("\n")}
 complete -c tdo -s h -l help -d 'Show help'
+complete -c tdo -s v -l version -d 'Show the version'
 complete -c tdo -l db -r -d 'Database target'
 complete -c tdo -l project -r -d 'Project key'
 complete -c tdo -s C -r -d 'Resolve the project from this directory'
