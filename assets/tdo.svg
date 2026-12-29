@@ -1,8 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 24 24" fill="none" role="img" aria-labelledby="title desc">
-  <title id="title">tdo</title>
-  <desc id="desc">A rounded checkbox with a check mark, the tdo backlog icon.</desc>
-  <g stroke="#14b8a6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-    <rect x="3" y="3" width="18" height="18" rx="3"/>
-    <path d="m7 12 3.5 3.5L17 9"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240" role="img" aria-labelledby="title">
+<title id="title">tdo: a checked box</title>
+<defs><linearGradient id="slate" x1="0" y1="0" x2="240" y2="240" gradientUnits="userSpaceOnUse"><stop stop-color="#203b45"/><stop offset="1" stop-color="#101e2a"/></linearGradient>
+<linearGradient id="mint" x1="0" y1="50" x2="0" y2="190" gradientUnits="userSpaceOnUse"><stop stop-color="#c2fae2"/><stop offset="1" stop-color="#50bead"/></linearGradient>
+<linearGradient id="ember" x1="0" y1="50" x2="0" y2="190" gradientUnits="userSpaceOnUse"><stop stop-color="#ffd7a8"/><stop offset="1" stop-color="#e8824f"/></linearGradient></defs>
+<rect x="4" y="4" width="232" height="232" rx="50" fill="url(#slate)" stroke="#36505b" stroke-width="2"/>
+<circle cx="120" cy="120" r="88" fill="none" stroke="#34515b" stroke-width="1.5" stroke-dasharray="2 6"/>
+<path d="M39 89h12m-6-6v12m145 52h12m-6-6v12" stroke="#54747b" stroke-width="2" stroke-linecap="round"/>
+<rect x="56" y="56" width="128" height="128" rx="30" fill="#1b3742" stroke="url(#mint)" stroke-width="10"/><path d="M84 122l26 26 50-56" fill="none" stroke="url(#ember)" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" />
 </svg>

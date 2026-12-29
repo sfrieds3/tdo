@@ -1,9 +1,13 @@
 # tdo
 
-[![Build](https://github.com/sfrieds3/tdo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sfrieds3/tdo/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/github/v/release/sfrieds3/tdo)](https://github.com/sfrieds3/tdo/releases/latest)
+<p align="center"><img src="assets/tdo.svg" width="128" height="128" alt="tdo — a checked box"></p>
 
-<img src="assets/tdo.svg" alt="tdo — a checked box" width="64" height="64">
+<p align="center">
+  <a href="https://github.com/sfrieds3/tdo/actions/workflows/ci.yml"><img src="https://github.com/sfrieds3/tdo/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/sfrieds3/tdo/releases/latest"><img src="https://img.shields.io/github/v/release/sfrieds3/tdo" alt="Latest release"></a>
+  <a href="https://nodejs.org"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fsfrieds3%2Ftdo%2Fmain%2Fpackage.json&amp;query=%24.engines.node&amp;label=node&amp;logo=nodedotjs" alt="Node version"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/sfrieds3/tdo" alt="License"></a>
+</p>
 
 **A per-project backlog for the things you'll fix later.**
 
