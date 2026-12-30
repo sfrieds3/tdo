@@ -6,3 +6,7 @@ allowBuilds:
   esbuild: false
   koffi: true
   protobufjs: true
+
+# Pi pins a minimatch with open advisories; drop this once its pin is >=11.0.25.
+overrides:
+  minimatch@<11.0.25: ^11.0.25
